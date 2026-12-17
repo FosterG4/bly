@@ -28,6 +28,7 @@ import { PageHeader } from '@/components/page-header';
 import { StatusPill } from '@/components/status-pill';
 import { CommandDialog } from '@/components/command-dialog';
 import { JobDialog, type JobDialogMode } from '@/components/job-dialog';
+import { AddDestinationDialog } from '@/components/add-destination-dialog';
 import { MonitoringTab } from '@/components/monitoring-tab';
 import { BundleDialog, ConfirmActionDialog } from '@/components/server-actions';
 import { CopyCommand } from '@/components/install-command';
@@ -827,6 +828,7 @@ export function ServerDetail({ id }: { id: string }) {
   });
 
   const [downloading, setDownloading] = React.useState<string | null>(null);
+  const [addDestOpen, setAddDestOpen] = React.useState(false);
   const startDownload = async (user: string, filename: string) => {
     if (downloading) return;
     setDownloading(filename);
@@ -1380,6 +1382,11 @@ export function ServerDetail({ id }: { id: string }) {
             <CardHeader>
               <CardTitle>Destinations</CardTitle>
               <CardDescription>Backuply destinations: local path and remote servers (credentials are never collected)</CardDescription>
+              {isAdmin && (
+                <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAddDestOpen(true)}>
+                  Add backup server
+                </Button>
+              )}
             </CardHeader>
             <CardContent className="p-0">
               {s.destinations.length === 0 ? (
@@ -1773,6 +1780,7 @@ export function ServerDetail({ id }: { id: string }) {
         mode={jobDialog.mode}
       />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
+      <AddDestinationDialog open={addDestOpen} onOpenChange={setAddDestOpen} serverId={s.id} serverName={s.name} />
       <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
       <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />
       <ConfirmActionDialog

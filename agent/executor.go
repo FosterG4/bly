@@ -123,6 +123,23 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		res.Status = "succeeded"
 		return res
 
+	case proto.CmdAddDestination:
+		spec, _ := args["destination"].(map[string]any)
+		if spec == nil {
+			res.Error = "destination is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		out, aerr := e.adapter.AddDestination(ctx, spec)
+		res.FinishedAt = time.Now().UTC()
+		if aerr != nil {
+			res.Error = aerr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = out
+		return res
+
 	case proto.CmdTestDestination:
 		dest := fmt.Sprint(args["destination_id"])
 		if dest == "" || dest == "<nil>" {

@@ -197,7 +197,8 @@ func syncCycle(ctx context.Context, cfg *Config, client *HubClient, adapter back
 func needsFreshReport(typ string) bool {
 	switch typ {
 	case proto.CmdBackupNow, proto.CmdApplyTemplate, proto.CmdEnableJob,
-		proto.CmdDisableJob, proto.CmdDeleteJob, proto.CmdUpdate, proto.CmdSettingsUpdate:
+		proto.CmdDisableJob, proto.CmdDeleteJob, proto.CmdUpdate, proto.CmdSettingsUpdate,
+		proto.CmdAddDestination, proto.CmdDeleteDestination:
 		return true
 	}
 	return false

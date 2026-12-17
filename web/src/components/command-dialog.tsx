@@ -20,6 +20,7 @@ const COMMAND_LABELS: Record<string, string> = {
   download_backup: 'Download backup',
   test_destination: 'Test backup server connection',
   delete_destination: 'Delete backup server (destructive)',
+  add_destination: 'Add backup server (use the Destinations card form)',
   collect_state: 'Collect state',
   refresh_license: 'Refresh license',
   enable_job: 'Enable job',
@@ -100,6 +101,7 @@ export function CommandDialog({
 
   const submit = () => {
     setError('');
+    if (type === 'add_destination') return setError('Use the Add backup server button on the Inventory tab.');
     const input: CommandInput = { type };
     if (type === 'backup_now' || type === 'restore_check' || type === 'restore' || type === 'download_backup') {
       if (!user.trim()) return setError('User is required');
@@ -133,6 +135,9 @@ export function CommandDialog({
         ) : (
           <div className="space-y-3">
             {error && <Notice tone="err">{error}</Notice>}
+            {type === 'add_destination' && (
+              <Notice tone="info">Use the <strong>Add backup server</strong> button on the Inventory tab (Destinations card) — it has the protocol, host, port, credentials and path fields.</Notice>
+            )}
             <div>
               <Label htmlFor="cmd-type">Command</Label>
               <Select id="cmd-type" value={type} onChange={(e) => setType(e.target.value)}>

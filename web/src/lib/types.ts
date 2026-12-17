@@ -281,6 +281,7 @@ export interface CommandInput {
   service?: string;
   server_id?: string;
   destination_id?: string;
+  destination?: Record<string, unknown>;
 }
 
 export interface Run {

@@ -38,6 +38,7 @@ type Adapter interface {
 	// Remote backup destination management (panel HTTP bridge).
 	TestDestination(ctx context.Context, destID string) (string, error)
 	DeleteDestination(ctx context.Context, destID string) (string, error)
+	AddDestination(ctx context.Context, spec map[string]any) (string, error)
 }
 
 // Real is the real Backuply adapter (CLI + optional API + read-only SQLite).

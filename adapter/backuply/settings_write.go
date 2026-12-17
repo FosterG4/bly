@@ -236,9 +236,15 @@ func parseHTMLAttrs(s string) map[string]string {
 // parseSettingsForm extracts the form fields of the Backuply settings form in
 // the shape a browser would submit them.
 func parseSettingsForm(page string) (url.Values, error) {
-	fm := settingsFormRe.FindStringSubmatch(page)
+	return parseNamedForm(page, "editsettings")
+}
+
+// parseNamedForm extracts a named form's fields the way a browser submits them.
+func parseNamedForm(page, formName string) (url.Values, error) {
+	re := regexp.MustCompile(`(?s)<form[^>]*name=["']` + regexp.QuoteMeta(formName) + `["'][^>]*>(.*?)</form>`)
+	fm := re.FindStringSubmatch(page)
 	if len(fm) < 2 {
-		return nil, errors.New("backuply: settings form not found in panel page")
+		return nil, errors.New("backuply: form not found in panel page")
 	}
 	body := fm[1]
 	form := url.Values{}
