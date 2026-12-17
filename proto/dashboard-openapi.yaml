@@ -12,6 +12,15 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /api/v1/servers/{id}/metrics:
+    get:
+      summary: Monitoring data for one server (specs, current sample, chart series)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: range, in: query, required: false, schema: { type: string, enum: [1h, 24h, 7d, 90d], default: 1h } }
+      responses:
+        '200':
+          description: current sample (raw), specs and time-series points (avg/max)
   /auth/login:
     post:
       summary: Sign in

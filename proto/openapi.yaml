@@ -13,6 +13,12 @@ servers:
   - url: https://hub.example.com
     description: Hub base URL (TLS, internal CA)
 paths:
+  /agent/v1/metrics:
+    post:
+      summary: Agent monitoring batch (10 s samples, optional server specs)
+      responses:
+        '200':
+          description: accepted sample count
   /agent/v1/sync:
     post:
       operationId: sync
