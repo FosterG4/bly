@@ -18,11 +18,11 @@ Browser -> web/ (Next.js) -> hub (Go, /api/v1, PostgreSQL) <- agent (Go, root) -
 
 | File | Use |
 |---|---|
-| `GOALS.md` | Which goal to work on, in order |
-| `BACKUPLY_MASTER_SPEC.md` | Goal 1: Backuply control |
-| `SERVER_MONITORING_SPEC.md` | Goal 2: specs, metrics, history |
-| `SERVICE_HEALTH_SPEC.md` | Goal 3: failures, services, incidents |
-| `SECURITY.md` | Security instructions; read before changing hub, agent, dashboard, installer or protocol |
+| `docs/GOALS.md` | Which goal to work on, in order |
+| `docs/BACKUPLY_MASTER_SPEC.md` | Goal 1: Backuply control |
+| `docs/SERVER_MONITORING_SPEC.md` | Goal 2: specs, metrics, history |
+| `docs/SERVICE_HEALTH_SPEC.md` | Goal 3: failures, services, incidents |
+| `docs/SECURITY.md` | Security instructions; read before changing hub, agent, dashboard, installer or protocol |
 | `DESC.md` | How the current build behaves |
 | `README.md` | Install and configuration |
 | `REVIEW.md` | Open work |
