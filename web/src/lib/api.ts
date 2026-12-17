@@ -119,8 +119,8 @@ export const api = {
   serverMetrics: (id: string, range: string) => request<MetricsResponse>(`/servers/${id}/metrics?range=${range}`),
   alertSettings: (id: string) => request<AlertSettingsResponse>(`/servers/${id}/alert-settings`),
   serverServices: (id: string) => request<ServerServicesResponse>(`/servers/${id}/services`),
-  setServiceWatch: (id: string, services: string[]) =>
-    request<{ ok: boolean; services: string[] }>(`/servers/${id}/services/watch`, { method: 'PUT', body: JSON.stringify({ services }) }),
+  setServiceWatch: (id: string, services: string[], autoRestart: string[] = []) =>
+    request<{ ok: boolean; services: string[] }>(`/servers/${id}/services/watch`, { method: 'PUT', body: JSON.stringify({ services, auto_restart: autoRestart }) }),
   incidents: (f: { state?: string; server_id?: string } = {}) => request<{ incidents: Incident[] }>(`/incidents${qs(f)}`),
   ackIncident: (id: string) => request<{ ok: boolean }>(`/incidents/${id}/ack`, { method: 'POST', body: '{}' }),
   incidentNote: (id: string, notes: string) =>

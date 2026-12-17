@@ -210,7 +210,7 @@ function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }
   const [restartSvc, setRestartSvc] = React.useState<string | null>(null);
   const [actionErr, setActionErr] = React.useState('');
   const watchMut = useMutation({
-    mutationFn: (list: string[]) => api.setServiceWatch(server.id, list),
+    mutationFn: (v: { services: string[]; autoRestart: string[] }) => api.setServiceWatch(server.id, v.services, v.autoRestart),
     onSuccess: () => {
       setActionErr('');
       void qc.invalidateQueries({ queryKey: ['services', server.id] });
@@ -239,7 +239,14 @@ function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }
   const toggleWatch = (svc: string) => {
     const cur = (data?.watched ?? []).map((w) => w.service);
     const next = cur.includes(svc) ? cur.filter((x) => x !== svc) : [...cur, svc];
-    watchMut.mutate(next);
+    const auto = (data?.watched ?? []).filter((w) => w.auto_restart && next.includes(w.service)).map((w) => w.service);
+    watchMut.mutate({ services: next, autoRestart: auto });
+  };
+  const toggleAuto = (svc: string) => {
+    const cur = (data?.watched ?? []).map((w) => w.service);
+    const auto = new Set((data?.watched ?? []).filter((w) => w.auto_restart).map((w) => w.service));
+    if (auto.has(svc)) auto.delete(svc); else auto.add(svc);
+    watchMut.mutate({ services: cur, autoRestart: [...auto] });
   };
   if (q.isLoading) return <LoadingBlock />;
   if (q.isError) return <ErrorState message={q.error instanceof Error ? q.error.message : 'Failed to load services'} onRetry={() => void q.refetch()} />;
@@ -297,6 +304,7 @@ function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }
                   <th className="px-3 py-2 font-medium">Restarts</th>
                   <th className="px-3 py-2 font-medium">Last status</th>
                   <th className="px-3 py-2 font-medium">Watch</th>
+                  <th className="px-3 py-2 font-medium" title="Off by default. When enabled, a stopped service is restarted automatically: at most 3 tries in 10 minutes, then it stops and alerts.">Auto-restart</th>
                   <th className="px-3 py-2 font-medium">Actions</th>
                 </tr>
               </thead>
@@ -323,6 +331,16 @@ function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }
                           checked={watched}
                           disabled={!canAdmin || watchMut.isPending}
                           onChange={() => toggleWatch(d.name)}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Auto-restart ${d.name}`}
+                          title="Off by default"
+                          checked={!!w?.auto_restart}
+                          disabled={!canAdmin || !watched || watchMut.isPending}
+                          onChange={() => toggleAuto(d.name)}
                         />
                       </td>
                       <td className="px-3 py-2">

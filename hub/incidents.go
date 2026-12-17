@@ -347,18 +347,21 @@ type svcRow struct {
 
 // checkServices advances the 2-fail / 2-ok state machine for watched services.
 func checkServices(ctx context.Context, pool *pgxpool.Pool, serverID string, sampleAt time.Time, states []proto.ServiceState, now time.Time) error {
-	wrow, err := pool.Query(ctx, `SELECT service FROM service_watch WHERE server_id=$1`, serverID)
+	wrow, err := pool.Query(ctx, `SELECT service, auto_restart FROM service_watch WHERE server_id=$1`, serverID)
 	if err != nil {
 		return err
 	}
 	var watched []string
+	autoRestart := map[string]bool{}
 	for wrow.Next() {
 		var svc string
-		if err := wrow.Scan(&svc); err != nil {
+		var ar bool
+		if err := wrow.Scan(&svc, &ar); err != nil {
 			wrow.Close()
 			return err
 		}
 		watched = append(watched, svc)
+		autoRestart[svc] = ar
 	}
 	wrow.Close()
 	if len(watched) == 0 {
@@ -437,6 +440,9 @@ func checkServices(ctx context.Context, pool *pgxpool.Pool, serverID string, sam
 		if r.fail >= 2 {
 			reason := fmt.Sprintf("service %s is %s (%s) — %d failed checks", svc, st.Status, orNone(st.SubState), r.fail)
 			if err := ensureIncident(ctx, pool, serverID, "service_down", svc, "error", reason, now); err != nil {
+				return err
+			}
+			if err := maybeAutoRestart(ctx, pool, serverID, svc, autoRestart[svc], now); err != nil {
 				return err
 			}
 		}
@@ -681,7 +687,8 @@ func (h *Hub) apiPutServiceWatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Services []string `json:"services"`
+		Services    []string `json:"services"`
+		AutoRestart []string `json:"auto_restart"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeAPIError(w, errBadRequest("validation", "invalid JSON body"))
@@ -714,8 +721,19 @@ func (h *Hub) apiPutServiceWatch(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	autoList := make([]string, 0, len(body.AutoRestart))
+	validAuto := map[string]bool{}
+	for _, svc := range body.AutoRestart {
+		if !seen[svc] {
+			writeAPIError(w, errBadRequest("validation", fmt.Sprintf("auto_restart service %q is not in the watched list", svc)))
+			return
+		}
+		validAuto[svc] = true
+		autoList = append(autoList, svc)
+	}
 	for _, svc := range clean {
-		if _, err := tx.Exec(ctx, `INSERT INTO service_watch(server_id, service) VALUES ($1,$2) ON CONFLICT DO NOTHING`, id, svc); err != nil {
+		ar := validAuto[svc]
+		if _, err := tx.Exec(ctx, `INSERT INTO service_watch(server_id, service, auto_restart) VALUES ($1,$2,$3) ON CONFLICT (server_id, service) DO UPDATE SET auto_restart=EXCLUDED.auto_restart`, id, svc, ar); err != nil {
 			writeAPIError(w, err)
 			return
 		}
@@ -728,7 +746,7 @@ func (h *Hub) apiPutServiceWatch(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	h.svcAudit(ctx, u, "service_watch_update", "server", id, map[string]any{"services": clean})
+	h.svcAudit(ctx, u, "service_watch_update", "server", id, map[string]any{"services": clean, "auto_restart": autoList})
 	writeAPIJSON(w, 200, map[string]any{"ok": true, "services": clean})
 }
 
@@ -766,4 +784,42 @@ func (h *Hub) apiIncidentNotes(w http.ResponseWriter, r *http.Request) {
 	}
 	h.svcAudit(ctx, u, "incident_note", "incident", id, map[string]any{"notes": notes})
 	writeAPIJSON(w, 200, map[string]any{"ok": true})
+}
+
+// maybeAutoRestart queues a signed restart_service command for a stopped
+// watched service when auto-restart is explicitly enabled for it. Off by
+// default; at most one attempt per minute and at most 3 in 10 minutes, then
+// it stops and the incident reason says so.
+func maybeAutoRestart(ctx context.Context, pool *pgxpool.Pool, serverID, svc string, enabled bool, now time.Time) error {
+	if !enabled {
+		return nil
+	}
+	var n int
+	var ageSec float64
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*), COALESCE(EXTRACT(EPOCH FROM (now() - max(created_at))), 999)::float8
+		FROM commands
+		WHERE server_id=$1 AND type='restart_service' AND requested_by='auto-restart'
+		  AND args->>'service'=$2 AND created_at > now() - interval '10 minutes'`, serverID, svc).Scan(&n, &ageSec); err != nil {
+		return err
+	}
+	if n >= 3 {
+		_, _ = pool.Exec(ctx, `
+			UPDATE incidents SET reason = reason || ' — auto-restart stopped after 3 tries in 10 minutes', updated_at=now()
+			WHERE server_id=$1 AND kind='service_down' AND service=$2 AND ended_at IS NULL AND reason NOT LIKE '%auto-restart stopped%'`, serverID, svc)
+		return nil
+	}
+	if ageSec < 60 {
+		return nil
+	}
+	args, _ := json.Marshal(map[string]any{"service": svc})
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO commands(server_id, type, args, status, confirmed, requested_by)
+		VALUES ($1,'restart_service',$2::jsonb,'pending',true,'auto-restart')`, serverID, string(args)); err != nil {
+		return err
+	}
+	_, _ = pool.Exec(ctx, `
+		UPDATE incidents SET actions = actions || jsonb_build_array(jsonb_build_object('at', $3::text, 'action', 'auto_restart', 'service', $2)), updated_at=now()
+		WHERE server_id=$1 AND kind='service_down' AND service=$2 AND ended_at IS NULL`, serverID, svc, now.UTC().Format(time.RFC3339))
+	return nil
 }
