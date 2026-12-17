@@ -53,6 +53,17 @@ cat > "$CA_FILE" <<'GBACKUP_CA_EOF'
 @@CA_PEM@@
 GBACKUP_CA_EOF
 
+# hub_curl <curl args...> — curl against BASE_URL. The public HTTPS front uses
+# a publicly trusted certificate (system trust store), while a hub served
+# directly on its own :8443 uses the hub CA baked into this script; try the
+# system store first and fall back to the hub CA.
+hub_curl() {
+  curl -fsSL --connect-timeout 10 --max-time 180 "$@" 2>/dev/null && return 0
+  curl -fsSL --connect-timeout 10 --max-time 180 --cacert "$CA_FILE" "$@" 2>/dev/null && return 0
+  # Surface the real error from the last attempt.
+  curl -fsSL --connect-timeout 10 --max-time 180 --cacert "$CA_FILE" "$@" >/dev/null
+}
+
 # report <token> <status> <step> <message> — best effort progress to the hub.
 report() {
   local tok="$1" st="$2" sp="$3" msg="$4" body
@@ -64,7 +75,7 @@ print(json.dumps({"status": sys.argv[1], "step": sys.argv[2], "message": sys.arg
 PY
 )
   [ -n "$body" ] || return 0
-  curl -fsS -m 10 --cacert "$CA_FILE" -H "X-Agent-Token: $tok" \
+  hub_curl -m 10 -H "X-Agent-Token: $tok" \
     -H 'Content-Type: application/json' -X POST --data "$body" \
     "$BASE_URL/agent/v1/install-report" >/dev/null 2>&1 || true
 }
@@ -132,8 +143,8 @@ STEP="download"
 report "$TOKEN" running "download" "downloading the agent binary"
 say "Downloading the GBackup agent from $BASE_URL"
 TMP_BIN="$(mktemp /tmp/gbackup-agent.XXXXXX)"
-curl -fsSL -m 180 --cacert "$CA_FILE" -o "$TMP_BIN" "$BASE_URL/install/agent" \
-  || fail "could not download the agent binary" "check that $BASE_URL is reachable from this server"
+hub_curl -o "$TMP_BIN" "$BASE_URL/install/agent" \
+  || fail "could not download the agent binary" "check that $BASE_URL is reachable from this server (curl -I $BASE_URL/install/agent)"
 chmod 755 "$TMP_BIN"
 install -d -m 700 "$CONFIG_DIR"
 install -m 755 "$TMP_BIN" "$BIN_PATH.new" && mv -f "$BIN_PATH.new" "$BIN_PATH"
