@@ -137,6 +137,14 @@ func (c *HubClient) Sync(ctx context.Context, req proto.SyncRequest) (*proto.Syn
 	return &resp, nil
 }
 
+// SendMetrics posts a batch of monitoring samples (and specs when collected)
+// to POST /agent/v1/metrics.
+func (c *HubClient) SendMetrics(ctx context.Context, req proto.MetricsBatch) (proto.MetricsAck, error) {
+	var ack proto.MetricsAck
+	err := c.do(ctx, http.MethodPost, "/agent/v1/metrics", req, &ack)
+	return ack, err
+}
+
 func (c *HubClient) ReportResult(ctx context.Context, commandID string, res proto.CommandResultRequest) error {
 	return c.do(ctx, http.MethodPost, "/agent/v1/commands/"+commandID+"/result", res, nil)
 }

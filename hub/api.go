@@ -131,6 +131,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/servers/{id}", withAPIID(h.apiDeleteServer))
 	mux.HandleFunc("POST /api/v1/servers/{id}/bundle", withAPIID(h.apiIssueBundle))
 	mux.HandleFunc("POST /api/v1/servers/{id}/install-token", withAPIID(h.apiIssueInstallToken))
+	mux.HandleFunc("GET /api/v1/servers/{id}/metrics", withAPIID(h.apiServerMetrics))
 
 	mux.HandleFunc("GET /api/v1/templates", h.apiListTemplates)
 	mux.HandleFunc("POST /api/v1/templates", h.apiCreateTemplate)
@@ -571,6 +572,16 @@ func (h *Hub) apiListServers(w http.ResponseWriter, r *http.Request) {
 	}
 	if out == nil {
 		out = []Server{}
+	}
+	ids := make([]string, 0, len(out))
+	for i := range out {
+		ids = append(ids, out[i].ID)
+	}
+	summaries := h.loadMetricsSummaries(ctx, ids)
+	for i := range out {
+		if m, ok := summaries[out[i].ID]; ok {
+			out[i].Metrics = m
+		}
 	}
 	writeAPIJSON(w, 200, map[string]any{"servers": out})
 }

@@ -175,6 +175,7 @@ func main() {
 	}()
 
 	// Background reconcile loop: recompute drift and evaluate alerts.
+	startMonitoring(ctx, pool)
 	go hub.reconcileLoop(ctx)
 
 	<-ctx.Done()
@@ -190,6 +191,7 @@ func (h *Hub) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /agent/v1/commands/{id}/result", withID(h.handleAgentCommandResult))
 	mux.HandleFunc("POST /agent/v1/enroll", h.handleAgentEnroll)
 	mux.HandleFunc("POST /agent/v1/install-report", h.handleAgentInstallReport)
+	mux.HandleFunc("POST /agent/v1/metrics", h.handleAgentMetrics)
 
 	// One-command onboarding: installer script and agent binary (public; the
 	// one-time token gates enrollment, not the download).

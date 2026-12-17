@@ -23,6 +23,7 @@ type Config struct {
 	HubPublicKey    string `json:"hub_public_key"`
 	ProtocolVersion string `json:"protocol_version"`
 	PollSeconds     int    `json:"-"`
+	MetricsSeconds  int    `json:"metrics_interval_seconds,omitempty"`
 
 	// Local adapter configuration (not part of the hub bundle; set on the
 	// server via environment).
@@ -58,6 +59,12 @@ func loadConfig(path string) (*Config, error) {
 	}
 	if cfg.PollSeconds < 10 {
 		cfg.PollSeconds = 10
+	}
+	if cfg.MetricsSeconds <= 0 {
+		cfg.MetricsSeconds = 10
+	}
+	if cfg.MetricsSeconds < 2 {
+		cfg.MetricsSeconds = 2
 	}
 	return &cfg, nil
 }

@@ -75,6 +75,7 @@ func main() {
 		}
 		return
 	}
+	go runMetricsLoop(ctx, cfg, client)
 	runLoop(ctx, cfg, client, adapter, exec)
 }
 
