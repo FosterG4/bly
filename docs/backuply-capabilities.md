@@ -100,8 +100,8 @@ Details from per-command `-h` (verified flags):
 | Tasks (incl. cron/panel tasks) | `act=tasks` (progress + logs), `--backup_status --id=ID` | ✅ read |
 | Stop task | `--terminate_task --id` | ❓ verify |
 | Retry task | re-run action | depends on run-now/backup verbs |
-| Account Filters | `add_account_filters` write; read via `act=backup` `account_filters` | 📄 write; edit/delete ❓ |
-| Settings (general + end-user backup settings) | `act=settings`, `act=email` write | 📄 write; **read** ❓ |
+| Account Filters | `add_account_filters` (add or edit per help), read via `act=backup` → `account_filters` | 📄 add/edit not executed; delete ❓ no CLI action listed |
+| Settings (general + end-user backup settings) | `act=settings`, `act=email` (read without params, write with `editsettings=1` / `editemailsettings=1`) | ✅ read; 📄 write not executed yet |
 | Logs (error/backup/restore/download/sync) | files in `/var/backuply/logs` | ✅ directory read; per-type log names beyond observed set ❓ (appear when used) |
 | Add server + install command | GBackup side: hub `/install.sh`, one-time token, agent package as systemd unit; detect panel/OS and Backuply version | **new GBackup component** — install method for missing Backuply still to capture from official install docs |
 
