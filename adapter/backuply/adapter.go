@@ -572,10 +572,7 @@ func (r *Real) Update(ctx context.Context) (string, error) {
 
 // UpdateSettings calls the one documented Admin API endpoint.
 func (r *Real) UpdateSettings(ctx context.Context, softEmail, backupDataPath string) error {
-	if r.api == nil {
-		return fmt.Errorf("%w: Backuply Admin API URL/key not configured", ErrNotConfigured)
-	}
-	return r.api.UpdateSettings(ctx, softEmail, backupDataPath)
+	return r.updateSettingsViaPanel(ctx, softEmail, backupDataPath)
 }
 
 // ---- helpers -------------------------------------------------------------
