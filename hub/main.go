@@ -34,7 +34,7 @@ type Hub struct {
 	trustedOrigins []string
 	limiter        *loginRateLimiter
 	webhookURL     string
-	alertSeen      map[string]bool
+	alertSeen      map[string]Alert
 	// One-command onboarding: base URL for install.sh (GBACKUP_INSTALL_BASE,
 	// defaults to hubURL), install-token lifetime and agent binary path.
 	installBaseURL  string
@@ -129,7 +129,7 @@ func main() {
 		trustedOrigins: commaList(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),
 		limiter:        newLoginRateLimiter(),
 		webhookURL:     strings.TrimSpace(os.Getenv("GBACKUP_ALERT_WEBHOOK_URL")),
-		alertSeen:      map[string]bool{},
+		alertSeen:      map[string]Alert{},
 
 		installBaseURL:  strings.TrimSpace(os.Getenv("GBACKUP_INSTALL_BASE")),
 		agentBinaryPath: strings.TrimSpace(os.Getenv("GBACKUP_AGENT_BINARY")),
@@ -244,9 +244,9 @@ func alertKey(a Alert) string {
 	return a.ServerID + "|" + a.Kind + "|" + a.Message
 }
 
-// notifyAlerts POSTs alerts that newly appeared since the last check to
-// GBACKUP_ALERT_WEBHOOK_URL. Resolved alerts are forgotten so a recurrence
-// notifies again.
+// notifyAlerts POSTs alerts that newly appeared since the last check and
+// alerts that resolved since then to GBACKUP_ALERT_WEBHOOK_URL. One
+// notification on open, one on resolve.
 func (h *Hub) notifyAlerts(ctx context.Context) {
 	if h.webhookURL == "" {
 		return
@@ -256,23 +256,37 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 		log.Printf("[hub] alerts: %v", err)
 		return
 	}
-	active := make(map[string]bool, len(alerts))
+	active := make(map[string]Alert, len(alerts))
 	var fresh []Alert
 	for _, a := range alerts {
 		k := alertKey(a)
-		active[k] = true
-		if !h.alertSeen[k] {
+		active[k] = a
+		if _, seen := h.alertSeen[k]; !seen {
 			fresh = append(fresh, a)
 		}
 	}
+	var resolved []Alert
+	for k, a := range h.alertSeen {
+		if _, ok := active[k]; !ok {
+			resolved = append(resolved, a)
+		}
+	}
 	h.alertSeen = active
-	if len(fresh) == 0 {
+	if len(fresh) == 0 && len(resolved) == 0 {
 		return
 	}
+	// Sort resolved for deterministic payloads.
+	for i := 1; i < len(resolved); i++ {
+		for j := i; j > 0 && alertKey(resolved[j]) < alertKey(resolved[j-1]); j-- {
+			resolved[j], resolved[j-1] = resolved[j-1], resolved[j]
+		}
+	}
 	body, _ := json.Marshal(map[string]any{
-		"alert_count": len(fresh),
-		"alerts":      fresh,
-		"sent_at":     time.Now().UTC().Format(time.RFC3339),
+		"alert_count":    len(fresh),
+		"alerts":         fresh,
+		"resolved_count": len(resolved),
+		"resolved":       resolved,
+		"sent_at":        time.Now().UTC().Format(time.RFC3339),
 	})
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -293,5 +307,5 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 		log.Printf("[hub] alert webhook returned %d", resp.StatusCode)
 		return
 	}
-	log.Printf("[hub] alert webhook sent %d alert(s)", len(fresh))
+	log.Printf("[hub] alert webhook sent %d new, %d resolved alert(s)", len(fresh), len(resolved))
 }

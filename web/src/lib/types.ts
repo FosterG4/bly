@@ -529,3 +529,30 @@ export interface MetricsResponse {
   specs?: ServerSpecs;
   specs_at?: string;
 }
+
+export interface MonitorRules {
+  cpu_warn_pct: number;
+  cpu_crit_pct: number;
+  cpu_for_sec: number;
+  mem_warn_pct: number;
+  mem_crit_pct: number;
+  mem_for_sec: number;
+  disk_warn_pct: number;
+  disk_crit_pct: number;
+  disk_for_sec: number;
+  io_warn_pct: number;
+  io_crit_pct: number;
+  io_for_sec: number;
+  load_warn: number;
+  load_crit: number;
+  load_for_sec: number;
+}
+
+export interface AlertSettingsResponse {
+  server_id: string;
+  defaults: MonitorRules;
+  settings: Record<string, unknown>;
+  effective: MonitorRules;
+  muted_until?: string | null;
+  muted: boolean;
+}

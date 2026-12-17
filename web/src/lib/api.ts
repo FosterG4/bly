@@ -1,4 +1,4 @@
-import type { MetricsResponse,
+import type { AlertSettingsResponse, MetricsResponse,
   AgentBundle,
   Alert,
   Assignment,
@@ -116,6 +116,9 @@ export const api = {
   servers: (filters: { client_id?: string; group_id?: string; status?: string } = {}) =>
     request<{ servers: Server[] }>(`/servers${qs(filters)}`),
   serverMetrics: (id: string, range: string) => request<MetricsResponse>(`/servers/${id}/metrics?range=${range}`),
+  alertSettings: (id: string) => request<AlertSettingsResponse>(`/servers/${id}/alert-settings`),
+  updateAlertSettings: (id: string, body: { settings: Record<string, unknown>; muted_until?: string | null }) =>
+    request<AlertSettingsResponse>(`/servers/${id}/alert-settings`, { method: 'PUT', body: JSON.stringify(body) }),
   server: (id: string) => request<ServerDetailResponse>(`/servers/${id}`),
   createServer: (input: ServerInput) =>
     request<{ server: Server; install: InstallCommand }>('/servers', { method: 'POST', body: JSON.stringify(input) }),

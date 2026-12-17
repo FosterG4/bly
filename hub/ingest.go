@@ -371,6 +371,11 @@ func (st *Store) computeAlertsFrom(ctx context.Context, cfg AlertConfig, servers
 		return nil, err
 	}
 	alerts = append(alerts, failedAlerts...)
+
+	// Monitoring threshold alerts (Goal 2) from metric samples / specs.
+	if mon, merr := st.computeMonitorAlerts(ctx, servers, now); merr == nil {
+		alerts = append(alerts, mon...)
+	}
 	return alerts, nil
 }
 

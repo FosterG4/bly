@@ -1,13 +1,15 @@
 'use client';
 
 import * as React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { fmtBytes, fmtDate } from '@/lib/utils';
-import type { MetricPoint, MetricsResponse, ProcSample, Server } from '@/lib/types';
+import type { AlertSettingsResponse, MetricPoint, MetricsResponse, MonitorRules, ProcSample, Server } from '@/lib/types';
 import { Badge } from './ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { EmptyState, ErrorState, LoadingBlock, Notice } from './ui/feedback';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
 
 const RANGES = ['1h', '24h', '7d', '90d'] as const;
 type RangeKey = (typeof RANGES)[number];
@@ -157,6 +159,123 @@ function ProcTable({ title, list, metric }: { title: string; list: ProcSample[];
   );
 }
 
+const RULE_FIELDS: { key: keyof MonitorRules; label: string; step?: string }[] = [
+  { key: 'cpu_warn_pct', label: 'CPU warn %' },
+  { key: 'cpu_crit_pct', label: 'CPU critical %' },
+  { key: 'cpu_for_sec', label: 'CPU duration (s)', step: '10' },
+  { key: 'mem_warn_pct', label: 'RAM available warn %' },
+  { key: 'mem_crit_pct', label: 'RAM available critical %' },
+  { key: 'mem_for_sec', label: 'RAM duration (s)', step: '10' },
+  { key: 'disk_warn_pct', label: 'Disk/inode warn %' },
+  { key: 'disk_crit_pct', label: 'Disk/inode critical %' },
+  { key: 'disk_for_sec', label: 'Disk duration (s)', step: '10' },
+  { key: 'io_warn_pct', label: 'Disk busy warn %' },
+  { key: 'io_crit_pct', label: 'Disk busy critical %' },
+  { key: 'io_for_sec', label: 'Disk busy duration (s)', step: '10' },
+  { key: 'load_warn', label: 'Load/thread warn', step: '0.1' },
+  { key: 'load_crit', label: 'Load/thread critical', step: '0.1' },
+  { key: 'load_for_sec', label: 'Load duration (s)', step: '10' },
+];
+
+function AlertSettingsCard({ server }: { server: Server }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['alert-settings', server.id], queryFn: () => api.alertSettings(server.id) });
+  const [draft, setDraft] = React.useState<Record<string, string>>({});
+  const [msg, setMsg] = React.useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const data: AlertSettingsResponse | undefined = q.data;
+  React.useEffect(() => {
+    if (data) {
+      const d: Record<string, string> = {};
+      for (const f of RULE_FIELDS) d[f.key] = String(data.effective[f.key]);
+      setDraft(d);
+    }
+  }, [data]);
+  const save = useMutation({
+    mutationFn: (body: { settings: Record<string, unknown>; muted_until?: string | null }) => api.updateAlertSettings(server.id, body),
+    onSuccess: (res) => {
+      qc.setQueryData(['alert-settings', server.id], res);
+      setMsg({ tone: 'ok', text: res.muted ? `Saved. Alerts muted until ${fmtDate(res.muted_until ?? undefined)}.` : 'Saved alert thresholds.' });
+      void qc.invalidateQueries({ queryKey: ['alerts'] });
+    },
+    onError: (e) => setMsg({ tone: 'err', text: e instanceof Error ? e.message : 'Could not save alert settings' }),
+  });
+  if (q.isLoading) return null;
+  if (q.isError || !data) return null;
+  const mute = (minutes: number | null) => {
+    // The PUT replaces the stored settings object, so always send the full
+    // effective threshold set (edited values) to keep existing overrides.
+    const settings: Record<string, unknown> = {};
+    for (const f of RULE_FIELDS) {
+      const n = Number(draft[f.key]);
+      if (draft[f.key] === '' || Number.isNaN(n)) {
+        setMsg({ tone: 'err', text: `${f.label} must be a number` });
+        return;
+      }
+      settings[f.key] = n;
+    }
+    const mutedUntil = minutes === null ? null : new Date(Date.now() + minutes * 60000).toISOString();
+    setMsg(null);
+    save.mutate({ settings, muted_until: mutedUntil });
+  };
+  const saveThresholds = () => {
+    const settings: Record<string, unknown> = {};
+    for (const f of RULE_FIELDS) {
+      const n = Number(draft[f.key]);
+      if (draft[f.key] === '' || Number.isNaN(n)) {
+        setMsg({ tone: 'err', text: `${f.label} must be a number` });
+        return;
+      }
+      settings[f.key] = n;
+    }
+    setMsg(null);
+    save.mutate({ settings, muted_until: data.muted_until ?? null });
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <div>
+          <CardTitle>Monitoring alerts</CardTitle>
+          <CardDescription>
+            Defaults: CPU 85/95% 10 min · available RAM &lt;15/5% 5 min · disk and inodes 85/95% 5 min · disk busy 85/95% 10 min ·
+            load per thread 1.5/3 10 min · SMART/RAID at once. Alerts open and resolve through the same channels as backup alerts.
+          </CardDescription>
+        </div>
+        {data.muted && <Badge tone="warn">Muted until {fmtDate(data.muted_until ?? undefined)}</Badge>}
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {msg && <Notice tone={msg.tone === 'ok' ? 'ok' : 'err'}>{msg.text}</Notice>}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground">Mute this server:</span>
+          <Button size="sm" variant="outline" onClick={() => mute(60)} disabled={save.isPending}>1 hour</Button>
+          <Button size="sm" variant="outline" onClick={() => mute(6 * 60)} disabled={save.isPending}>6 hours</Button>
+          <Button size="sm" variant="outline" onClick={() => mute(24 * 60)} disabled={save.isPending}>24 hours</Button>
+          <Button size="sm" variant="ghost" onClick={() => mute(null)} disabled={save.isPending || !data.muted}>Unmute</Button>
+        </div>
+        <details>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Edit thresholds for this server</summary>
+          <div className="mt-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            {RULE_FIELDS.map((f) => (
+              <label key={f.key} className="block text-[11px] text-muted-foreground">
+                {f.label}
+                <Input
+                  className="mt-1 h-8 text-xs"
+                  type="number"
+                  step={f.step ?? '1'}
+                  value={draft[f.key] ?? ''}
+                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Button size="sm" onClick={saveThresholds} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save thresholds'}</Button>
+          </div>
+        </details>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function MonitoringTab({ server }: { server: Server }) {
   const [range, setRange] = React.useState<RangeKey>('1h');
   const [nowMs, setNowMs] = React.useState(0);
@@ -243,6 +362,8 @@ export function MonitoringTab({ server }: { server: Server }) {
           </p>
         </CardContent>
       </Card>
+
+      <AlertSettingsCard server={server} />
 
       {cur ? (
         <>
