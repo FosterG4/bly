@@ -1,0 +1,135 @@
+# Backuply capabilities — verified facts for the master console
+
+Ground truth for what GBackup's adapter may call. **Rule (spec §7): never invent a command, flag or API field.**
+Before coding a feature, confirm it here: official docs first, then the installed Backuply on the test server. If a
+feature has no safe CLI/API, report it instead of faking it or writing to Backuply's database.
+
+- **Probed on:** Backuply Server **1.3.8** (Premium), cPanel/WHM, `/usr/bin/backuply`, docs at backuply.com (some pages
+  intermittently 502).
+- **Last probe:** 2026-12-18 (CLI help output + read-only `--api` calls on the test host).
+- **Legend:** ✅ verified live · 📄 documented/help text seen, not yet executed · ❓ unknown — must be probed or reported
+  as unsupported before UI work.
+
+## 1. Admin API via CLI: `backuply --api act=ACTION [params]`
+
+`backuply --api -h` lists the CLI-accessible actions below (the HTTP Admin API exposes the same `act` names through the
+panel URL with an API key; a WHM session is needed on cPanel).
+
+| `act=` | Params (from `-h`) | Status |
+|---|---|---|
+| `backup` | none — returns `list_autobackup_crons`, `backup_servers`, `account_filters` | ✅ read. Extras used live: `update_status=1` (enable/disable job), `remove_schedule=1 delete_record=<record key>` (delete job). Job fields returned: `backup_contains, backup_method, backup_name, backup_scheme, backup_server, hour, local_backup_path, max_bg_process, minute, retry_limit, schedule_id, schedule_status, selected_users, skip_softaculous, slug, tech, type, weekly_schedule`. `backup_servers` includes credentials — never log or return it raw. |
+| `add_backup` | `schedule_backup=1, backup_name, type (full/custom), backup_method, backup_server, backup_contains (list), exclude_files, local_path, all_users=1, account_filters, auto_backup_limit, backup_scheme=1, hrs, mins, daily=1, daily_days, daily_rotation, weekly=1, weekly_days, weekly_rotation, monthly=1, monthly_days, monthly_rotation` | ✅ create/edit verified live (existing adapter `ApplyJob`). Custom cron is passed via `cron`/`cron*` fields in the adapter — re-verify exact params for the master-console form before changing. |
+| `backup_servers` | none — returns `backup_servers` + `protocols` | ✅ list verified. Types (protocols) supported by this install: `ssh, softaws, ftp, sftp, dropbox, gdrive, onedrive` (7). |
+| `add_backup_server` | `add_backup_server=1, name, type (softaws/ssh/ftp), backup_location, aws_endpoint, aws_region, aws_bucketname, aws_accessKey, aws_secretKey, username, hostname, password, port` | 📄 add/edit documented. **Test connection** and **delete** have no listed CLI action — ❓ (UI has them). |
+| `users` | none — list cPanel users with home/uid/gid/domain/email/quota | ✅ read verified. |
+| `settings` | `editsettings=1, soft_email, off_subject, off_message, del_users_backup_retention, time_format, disable_sysbackup_restore, max_bg_process_autobackup, backup_conn_retries`; docs also show `backup_data_path` | 📄 write documented; ❓ **reading** current settings (see §6). |
+| `email` | `editemailsettings=1, mail (1=PHP/2=SMTP), mail_server, mail_port, mail_user, mail_pass` | 📄 write documented. |
+| `tasks` | none — returns `tasks` with `actid, uuid, user, action, action_txt, status_txt, status(0–100), progress, created, started, updated, ended, logs`, etc. | ✅ read verified — source for the Tasks screen (includes panel/cron tasks). |
+| `backup_history` | none — global history list (`history[]`: `actid, status, started, action, ended, action_txt, elapsed_time, users{…}`) | ✅ read verified. |
+| `sync_backups` | `server_id` (CLI form: `--sync_backups --server_id=ID`) | 📄 not yet executed. |
+| `add_account_filters` | `add=1, filter_name, type (user/domain/plan/reseller), condition (is/is_not/contains), user` (or domain/plan/reseller value) | 📄 write documented; read via `act=backup` → `account_filters` (empty on test host). Edit/delete semantics ❓. |
+
+## 2. CLI commands (`backuply --help`)
+
+Top-level commands confirmed on 1.3.8:
+
+```
+-v/--version  -l/--license  --refresh-license  --update  --upgrade --from=VER  --fix_permissions
+--db_rebuild  --repair  --fix_ownership  --install_restic  --install_borg  --clean_backups
+--delete_backups  --sync_backups  --list_accounts  --backup_status  --check_task_db
+--terminate_task  --clear_old_downloads  --reset_cron  --clean_cache  --terminate_tasks
+--encrypt_server_keys  --setup_chroot_env  --teardown_chroot_env  --import_settings
+--backup  --restore  --directory_backup  --directory_restore  --download
+--api act=ACTION  --enduser-api act=ACTION
+```
+
+Details from per-command `-h` (verified flags):
+
+| Command | Usage / options | Status |
+|---|---|---|
+| `--backup` | `--user --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_method=compressed\|incremental_rsync\|incremental_restic\|incremental_borg] [--backup_server=ID] [--backup_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--notes=BASE64] [--skip_softaculous_backup] [--exclude_files] [--remote_backup=1] [--rotation_limit] [--schedule_id] [--schedule_type] [--master_task] [--auto=1]` | ✅ full/compressed/local verified; `--schedule_id`/`--auto=1` look like the cron's "run job now" path — ❓ verify for "Run now" on a job. |
+| `--restore` | `--user --filename --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_server] [--backup_method] [--restore_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--delete_existing] [--user_created] [--no_domain_conf] [--no_domain_dns] [--remote_restore=1] [--sel_restore=PATH(json)] [--master_task] [--initiator=root]` | ✅ full local compressed verified live (must print `Restore process completed`). Selective (`--sel_restore`), `--restore_contains`, remote restore ❓. |
+| `--download` | `--user --filename --sel_download=PATH(json selection) [--admin_download=1] [--taskID=ID]` | ❓ where the archive is written / stream; needed before the Download feature. Related: `--clear_old_downloads`, `/var/backuply/selection_download/`. |
+| `--directory_backup` / `--directory_restore` | admin-only `type=directories`, paths/excludes, method/tech, server, restore via `--sel_restore` | 📄 separate "directories" backup type stored in `backup_directories.json`. ❓ not yet in scope of screens. |
+| `--list_accounts` | `--user=U` (that user's backups, oldest first), `--active`, `--orphaned`, `--json` | ✅ verified (`[{username,status,backups_count}]`, `[{filename,type,backup_method,date,tech,size,size_human}]`). |
+| `--backup_status` | `--running --pending --failed --warnings --completed --all --count --recent --id=ID --user --limit --json` | ✅ `--all --json` verified; `--id=ID` shows a task's reason/log — useful for task log view. |
+| `--sync_backups` | `--server_id=ID` | ❓ verify (sync remote backups into local list). |
+| `--terminate_task` | `--id=ACTID` | ❓ verify (stop a running task). |
+| `--delete_backups` | for deleted users; `--force --retention_period=DAYS --force_repo_delete=1 --user --server_id --tech` | ❓ verify semantics; not "delete one backup". |
+| `--clean_backups` | `--from=DATE --to=DATE [--only_count] [--force] [--force_repo_delete=1 --user --server_id --tech]` | ❓ verify. |
+| `--fix_ownership` | `--user [--path --old_uid --old_gid]` | 📄. |
+| `--check_task_db` | `[--limit=5G]` rotates task log DB | ✅ adapter calls it. |
+| `--repair`, `--db_rebuild`, `--fix_permissions`, `--reset_cron`, `--clear_old_downloads`, `--clean_cache`, `--install_restic`, `--install_borg`, `--refresh-license`, `--update` | maintenance | `--refresh-license`, `--update`, `--check_task_db` are wired in the current adapter (📄/✅ per earlier live tests); the rest ❓. |
+
+## 3. Storage and config files (read-only)
+
+| Path | Contents | Note |
+|---|---|---|
+| `/var/backuply/conf/backup.json` | scheduled jobs (array; record key = index; `schedule_id` separate) | read-only; write only through Backuply |
+| `/var/backuply/conf/backup_servers.json` | destinations incl. credentials | **never dump to logs/reports** |
+| `/var/backuply/conf/panel_config.json` | panel info (timezone, servername, ns, home, storage) | read verified |
+| `/var/backuply/conf/count.json` | counters `{users, backup_jobs, backups}` | read verified |
+| `/var/backuply/conf/backup_directories.json` | directories-type jobs | 📄 |
+| `/var/backuply/logs/` | `admin_backup.log`, `admin_enduser_backup.log`, `error_log.log`, `task_db.log`, `install_packages.log`, `cache_clean.log`, `signing.log` (seen now); docs also name restore/download/sync/restic-cache logs that appear when those run | read-only log tails (no CLI for logs). |
+| `/var/backuply/selection_download/`, `selection_restore/` | JSON selection files passed to `--download --sel_download` / `--restore --sel_restore` | 📄 |
+| `/backup/<archive>.tar.gz.json` | sidecar metadata (`type`, `backup_method`, `backup_location`, `backup_server`) | ✅ used by restore |
+
+## 4. Feature matrix vs master spec (§3 screens, §4 features)
+
+| Spec item | Backuply surface | Status / gap |
+|---|---|---|
+| Overview: version, license, disk | `backuply -v`, `-l`, filesystem | ✅ |
+| Refresh, refresh license, update Backuply, repair | `--refresh-license`, `--update`, `--repair` | refresh/update wired ✅ earlier; `--repair` ❓ verify |
+| Users list (+last backup, count) | `act=users` + `--list_accounts` | ✅ read |
+| Backup Jobs list | `act=backup` | ✅ |
+| Job create / edit | `act=add_backup` | ✅ |
+| Job enable / disable | `act=backup update_status=1` | ✅ |
+| Job delete | `act=backup remove_schedule=1 delete_record=<key>` | ✅ |
+| Job clone | read job + `add_backup` with new name | ❓ verify all fields round-trip |
+| Job run now | `--backup --schedule_id=ID --auto=1`? | ❓ verify |
+| Backup servers list + types | `act=backup_servers` (+ `protocols`) | ✅ list, ✅ 7 types |
+| Destination add / edit | `act=add_backup_server` | 📄 not executed live yet |
+| Destination **test connection** | UI button; not in `--api -h` | ❓ no documented CLI action — probe HTTP Admin API / report if none |
+| Destination **delete** | UI trash; not in `--api -h` | ❓ same |
+| Destination sync | `act=sync_backups server_id` / `--sync_backups --server_id` | ❓ verify |
+| Backups (restore points) list | `--list_accounts --user=U --json` | ✅ |
+| Restore (full) | `--restore … --admin_backup=1` | ✅ |
+| Restore selective (home/db/mail/domains/cron/ftp/…) | `--restore --type/--restore_contains/--sel_restore` | ❓ verify each type on test account |
+| Download backup | `--download --user --filename --sel_download --admin_download=1 --taskID` | ❓ path/stream behaviour unknown |
+| Delete individual backup / bulk delete | UI action; no CLI command in help | ❓ probe; report if none |
+| Tasks (incl. cron/panel tasks) | `act=tasks` (progress + logs), `--backup_status --id=ID` | ✅ read |
+| Stop task | `--terminate_task --id` | ❓ verify |
+| Retry task | re-run action | depends on run-now/backup verbs |
+| Account Filters | `add_account_filters` write; read via `act=backup` `account_filters` | 📄 write; edit/delete ❓ |
+| Settings (general + end-user backup settings) | `act=settings`, `act=email` write | 📄 write; **read** ❓ |
+| Logs (error/backup/restore/download/sync) | files in `/var/backuply/logs` | ✅ directory read; per-type log names beyond observed set ❓ (appear when used) |
+| Add server + install command | GBackup side: hub `/install.sh`, one-time token, agent package as systemd unit; detect panel/OS and Backuply version | **new GBackup component** — install method for missing Backuply still to capture from official install docs |
+
+## 5. Gaps to resolve before/while building (spec §7.4: report, don't fake)
+
+1. **No documented CLI action yet:** destination test-connection, destination delete, single-backup delete/bulk delete,
+   settings read-back, account-filter edit/delete, live log tails.
+   → Probe: the HTTP Admin API (`…/backuply/index.php?api=json&act=…` with a localhost-scoped API key + WHM session /
+   panel AJAX acts) or accept "not available via CLI" and surface that. Do not write Backuply's DB directly.
+2. **Download mechanics:** confirm what `--download` produces (file path/size/location), whether selection JSON is
+   mandatory (`sel_download`), and how to stream it through the agent.
+3. **Run job now:** confirm the cron-equivalent invocation (`--backup --schedule_id=… --auto=1` or a per-job trigger).
+4. **Selective restore:** verify `--type`/`--restore_contains`/`--sel_restore` on the test account per section 4.4.
+5. **Settings read:** find where Backuply stores current settings (config or DB) or an API read; `act=settings` only
+   documents updates.
+6. **Logs:** confirm exact log filenames for download/sync/restore logs after running those actions.
+7. **Installer for missing Backuply:** capture the official install commands (cPanel/WHM, DirectAdmin, Webuzo) before
+   writing the "install Backuply if missing" step of `/install.sh`.
+8. **Plugin files are ionCube-encoded** — no source reading; everything must come from docs, `-h` output and live probes.
+
+## 6. Verified evidence log (newest first)
+
+- 2026-12-18: `backuply --help` (full command list), `--api -h` action list, `--backup/-h`, `--restore -h`,
+  `--download -h`, `--backup_status -h`, `--list_accounts -h`, `--sync_backups -h`, `--delete_backups -h`,
+  `--clean_backups -h`, `--fix_ownership -h`, `--directory_backup -h`, `--directory_restore -h`, `--check_task_db -h`.
+- 2026-12-18: read-only `act=tasks`, `act=users`, `act=backup_history`, `act=backup_servers` (protocols list),
+  `act=backup` (job fields + `account_filters: []`); `panel_config.json`, `count.json`, `/var/backuply/logs` listing.
+- 2026-12-17: live end-to-end on the same host (GBackup adapter): list jobs, add job (`add_backup`), enable/disable,
+  delete job (`remove_schedule`), `backup_now` (3 in a row), `restore` full local compressed (checksums verified),
+  `restore_check`, `--list_accounts` accounts/restore points, `--backup_status --all --json`, `--check_task_db`,
+  license/version reads.
