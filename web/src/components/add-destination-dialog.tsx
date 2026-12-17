@@ -288,8 +288,8 @@ export function AddDestinationDialog({
           </div>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button onClick={submit} disabled={create.isPending}>
-              {create.isPending ? 'Queuing…' : 'Add backup server'}
+            <Button onClick={submit} disabled={create.isPending || clone.isPending}>
+              {create.isPending || clone.isPending ? 'Queuing…' : sourceId !== 'new' ? 'Clone backup server' : 'Add backup server'}
             </Button>
           </div>
         </div>
