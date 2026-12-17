@@ -132,6 +132,7 @@ export interface Server {
   warnings: string[];
   heartbeat_healthy: boolean;
   heartbeat_age_sec: number;
+  metrics?: ServerMetricsSummary;
 }
 
 export interface ServerInput {
@@ -379,4 +380,152 @@ export interface AgentBundle {
   hub_public_key: string;
   protocol_version: string;
   issued_at: string;
+}
+
+export interface ServerMetricsSummary {
+  at: string;
+  cpu_pct?: number;
+  mem_avail_pct?: number;
+  disk_max_pct?: number;
+  io_busy_pct?: number;
+  net_rx_bps?: number;
+  net_tx_bps?: number;
+}
+
+export interface MetricPoint {
+  at: string;
+  cpu_pct?: number;
+  cpu_max?: number;
+  mem_avail_pct?: number;
+  mem_avail_min?: number;
+  disk_max_pct?: number;
+  disk_max_pct_max?: number;
+  io_busy_pct?: number;
+  io_busy_pct_max?: number;
+  net_rx_bps?: number;
+  net_rx_bps_max?: number;
+  net_tx_bps?: number;
+  net_tx_bps_max?: number;
+}
+
+export interface ServerSpecs {
+  collected_at?: string;
+  hostname?: string;
+  ips?: string[];
+  os?: string;
+  kernel?: string;
+  virt?: string;
+  panel?: string;
+  cpu_model?: string;
+  sockets?: number;
+  cores?: number;
+  threads?: number;
+  mem_total_bytes?: number;
+  swap_total_bytes?: number;
+  disks?: { name: string; model?: string; size_bytes?: number; media: string }[];
+  filesystems?: { device: string; mountpoint: string; fstype?: string; size_bytes?: number }[];
+  nics?: { name: string; speed_mbps?: number }[];
+}
+
+export interface CPUSample {
+  usage_pct: number;
+  iowait_pct: number;
+  steal_pct: number;
+  per_core?: number[];
+  load1: number;
+  load5: number;
+  load15: number;
+  procs: number;
+}
+
+export interface MemSample {
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  cache_bytes: number;
+  swap_total_bytes: number;
+  swap_used_bytes: number;
+  swap_in_bytes: number;
+  swap_out_bytes: number;
+}
+
+export interface FilesystemUse {
+  device: string;
+  mountpoint: string;
+  fstype?: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  used_pct: number;
+  inodes_total?: number;
+  inodes_used?: number;
+  inodes_pct?: number;
+  inodes_valid?: boolean;
+}
+
+export interface DiskIOSample {
+  device: string;
+  read_bps: number;
+  write_bps: number;
+  read_iops: number;
+  write_iops: number;
+  latency_ms: number;
+  busy_pct: number;
+}
+
+export interface NetSample {
+  device: string;
+  rx_bps: number;
+  tx_bps: number;
+  rx_errors: number;
+  tx_errors: number;
+  rx_drops: number;
+  tx_drops: number;
+}
+
+export interface ProcSample {
+  pid: number;
+  name: string;
+  cpu_pct: number;
+  mem_pct?: number;
+  rss_bytes?: number;
+  io_bps?: number;
+}
+
+export interface ServiceState {
+  name: string;
+  group?: string;
+  active: boolean;
+  status: string;
+}
+
+export interface MetricSample {
+  at: string;
+  cpu: CPUSample;
+  mem: MemSample;
+  disks?: FilesystemUse[];
+  io?: DiskIOSample[];
+  net?: NetSample[];
+  uptime_sec: number;
+  top_cpu?: ProcSample[];
+  top_mem?: ProcSample[];
+  top_io?: ProcSample[];
+  services?: ServiceState[];
+  health?: {
+    smart?: { device: string; passed?: boolean; detail?: string }[];
+    raid?: { present: boolean; degraded: boolean; detail?: string };
+  };
+}
+
+export interface MetricsResponse {
+  server_id: string;
+  range: string;
+  source: string;
+  bucket_sec: number;
+  since: string;
+  points: MetricPoint[];
+  current?: MetricSample;
+  current_at?: string;
+  specs?: ServerSpecs;
+  specs_at?: string;
 }

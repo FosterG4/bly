@@ -157,6 +157,8 @@ export default function ServersPage() {
   const [groupId, setGroupId] = React.useState('');
   const [status, setStatus] = React.useState('');
   const [search, setSearch] = React.useState('');
+  const [sortKey, setSortKey] = React.useState<'' | 'cpu' | 'mem' | 'disk' | 'io'>('');
+  const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
   const clients = useQuery({ queryKey: ['clients'], queryFn: api.clients });
   const groups = useQuery({ queryKey: ['groups', clientId], queryFn: () => api.groups(clientId || undefined) });
   const servers = useQuery({
@@ -165,17 +167,42 @@ export default function ServersPage() {
     // Poll while any server is still waiting for its agent to enroll.
     refetchInterval: (query) => {
       const d = query.state.data as { servers: Server[] } | undefined;
-      return d?.servers?.some((s) => !s.last_seen_at && s.status !== 'disabled') ? 3000 : false;
+      if (d?.servers?.some((s) => !s.last_seen_at && s.status !== 'disabled')) return 3000;
+      return d?.servers?.some((s) => !!s.last_seen_at) ? 15000 : false;
     },
   });
   const isAdmin = hasRole(me?.user.role, 'admin');
 
   const list = React.useMemo(() => {
     const t = search.trim().toLowerCase();
-    return (servers.data?.servers ?? []).filter(
+    const filtered = (servers.data?.servers ?? []).filter(
       (s) => !t || s.name.toLowerCase().includes(t) || s.hostname.toLowerCase().includes(t) || s.client_name.toLowerCase().includes(t),
     );
-  }, [servers.data, search]);
+    if (!sortKey) return filtered;
+    const value = (s: Server): number => {
+      const m = s.metrics;
+      if (!m) return -1;
+      switch (sortKey) {
+        case 'cpu':
+          return m.cpu_pct ?? -1;
+        case 'mem':
+          return m.mem_avail_pct === undefined ? -1 : 100 - m.mem_avail_pct;
+        case 'disk':
+          return m.disk_max_pct ?? -1;
+        case 'io':
+          return m.io_busy_pct ?? -1;
+      }
+    };
+    return [...filtered].sort((a, b) => (sortDir === 'desc' ? value(b) - value(a) : value(a) - value(b)));
+  }, [servers.data, search, sortKey, sortDir]);
+  const toggleSort = (k: 'cpu' | 'mem' | 'disk' | 'io') => {
+    if (sortKey === k) {
+      setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortKey(k);
+      setSortDir('desc');
+    }
+  };
 
   return (
     <>
@@ -248,6 +275,21 @@ export default function ServersPage() {
                     <th className="px-3 py-2.5 font-medium">License</th>
                     <th className="px-3 py-2.5 font-medium">Last seen</th>
                     <th className="px-3 py-2.5 font-medium">Disk free</th>
+                    <th className="px-3 py-2.5 font-medium">
+                      <span className="mr-1">Load</span>
+                      {(['cpu', 'mem', 'disk', 'io'] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => toggleSort(k)}
+                          className={`ml-1 rounded px-1 py-0.5 text-[10px] uppercase tracking-wide ${sortKey === k ? 'bg-primary/15 text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                          aria-label={`Sort by ${k === 'mem' ? 'memory' : k}`}
+                          title={`Sort by ${k === 'cpu' ? 'CPU usage' : k === 'mem' ? 'available RAM (lowest first)' : k === 'disk' ? 'disk used %' : 'disk busy %'}`}
+                        >
+                          {k === 'mem' ? 'RAM' : k}{sortKey === k ? (sortDir === 'desc' ? ' ▼' : ' ▲') : ''}
+                        </button>
+                      ))}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -270,6 +312,26 @@ export default function ServersPage() {
                       <td className="px-3 py-2.5 tabular whitespace-nowrap">{fmtAgo(s.last_seen_at)}</td>
                       <td className="px-3 py-2.5 tabular">
                         {s.disk.length === 0 ? '—' : s.disk.map((d) => `${fmtPct(d.free_bytes, d.total_bytes)}`).join(' · ')}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {!s.metrics ? (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5 text-[11px] tabular">
+                            <span title="CPU usage" className={`rounded px-1.5 py-0.5 ${(s.metrics.cpu_pct ?? 0) >= 85 ? 'bg-danger/15 text-danger' : 'bg-surface-muted'}`}>
+                              CPU {s.metrics.cpu_pct !== undefined ? `${s.metrics.cpu_pct.toFixed(0)}%` : '—'}
+                            </span>
+                            <span title="Available RAM" className={`rounded px-1.5 py-0.5 ${(s.metrics.mem_avail_pct ?? 100) < 15 ? 'bg-danger/15 text-danger' : 'bg-surface-muted'}`}>
+                              RAM {s.metrics.mem_avail_pct !== undefined ? `${s.metrics.mem_avail_pct.toFixed(0)}% free` : '—'}
+                            </span>
+                            <span title="Max disk used" className={`rounded px-1.5 py-0.5 ${(s.metrics.disk_max_pct ?? 0) >= 85 ? 'bg-warning/15 text-warning' : 'bg-surface-muted'}`}>
+                              Disk {s.metrics.disk_max_pct !== undefined ? `${s.metrics.disk_max_pct.toFixed(0)}%` : '—'}
+                            </span>
+                            <span title="Max disk busy" className={`rounded px-1.5 py-0.5 ${(s.metrics.io_busy_pct ?? 0) >= 85 ? 'bg-warning/15 text-warning' : 'bg-surface-muted'}`}>
+                              IO {s.metrics.io_busy_pct !== undefined ? `${s.metrics.io_busy_pct.toFixed(0)}%` : '—'}
+                            </span>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

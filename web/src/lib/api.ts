@@ -1,4 +1,4 @@
-import type {
+import type { MetricsResponse,
   AgentBundle,
   Alert,
   Assignment,
@@ -115,6 +115,7 @@ export const api = {
 
   servers: (filters: { client_id?: string; group_id?: string; status?: string } = {}) =>
     request<{ servers: Server[] }>(`/servers${qs(filters)}`),
+  serverMetrics: (id: string, range: string) => request<MetricsResponse>(`/servers/${id}/metrics?range=${range}`),
   server: (id: string) => request<ServerDetailResponse>(`/servers/${id}`),
   createServer: (input: ServerInput) =>
     request<{ server: Server; install: InstallCommand }>('/servers', { method: 'POST', body: JSON.stringify(input) }),

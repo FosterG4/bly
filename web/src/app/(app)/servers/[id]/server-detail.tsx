@@ -28,6 +28,7 @@ import { PageHeader } from '@/components/page-header';
 import { StatusPill } from '@/components/status-pill';
 import { CommandDialog } from '@/components/command-dialog';
 import { JobDialog, type JobDialogMode } from '@/components/job-dialog';
+import { MonitoringTab } from '@/components/monitoring-tab';
 import { BundleDialog, ConfirmActionDialog } from '@/components/server-actions';
 import { CopyCommand } from '@/components/install-command';
 import { Button } from '@/components/ui/button';
@@ -38,7 +39,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { ActualJob, BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'users', 'backups', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
+const TABS = ['overview', 'monitoring', 'users', 'backups', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
 
 // Human labels for the Backuply settings reported by the agent (act=settings /
 // act=email). Keys are the Backuply field names; secrets are never collected.
@@ -751,7 +752,9 @@ export function ServerDetail({ id }: { id: string }) {
               tab === t ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
-            {t === 'users'
+            {t === 'monitoring'
+                ? 'Monitoring'
+            : t === 'users'
                 ? `Users (${s.accounts.length})`
             : t === 'backups'
                   ? `Backups (${s.restore_points.length})`
@@ -995,6 +998,8 @@ export function ServerDetail({ id }: { id: string }) {
           </div>
         </>
       )}
+
+      {tab === 'monitoring' && <MonitoringTab server={s} />}
 
       {tab === 'users' && <UsersTab server={s} canWrite={canOperate} onViewBackups={() => setTab('inventory')} />}
 
