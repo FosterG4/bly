@@ -19,12 +19,12 @@ panel URL with an API key; a WHM session is needed on cPanel).
 |---|---|---|
 | `backup` | none — returns `list_autobackup_crons`, `backup_servers`, `account_filters` | ✅ read. Extras used live: `update_status=1` (enable/disable job), `remove_schedule=1 delete_record=<record key>` (delete job). Job fields returned: `backup_contains, backup_method, backup_name, backup_scheme, backup_server, hour, local_backup_path, max_bg_process, minute, retry_limit, schedule_id, schedule_status, selected_users, skip_softaculous, slug, tech, type, weekly_schedule`. `backup_servers` includes credentials — never log or return it raw. |
 | `add_backup` | `schedule_backup=1, backup_name, type (full/custom), backup_method, backup_server, backup_contains (list), exclude_files, local_path, all_users=1, account_filters, auto_backup_limit, backup_scheme=1, hrs, mins, daily=1, daily_days, daily_rotation, weekly=1, weekly_days, weekly_rotation, monthly=1, monthly_days, monthly_rotation` | ✅ create/edit verified live (existing adapter `ApplyJob`). Custom cron is passed via `cron`/`cron*` fields in the adapter — re-verify exact params for the master-console form before changing. |
-| `backup_servers` | none — returns `backup_servers` + `protocols` | ✅ list verified. Types (protocols) supported by this install: `ssh, softaws, ftp, sftp, dropbox, gdrive, onedrive` (7). |
+| `backup_servers` | none — returns `backup_servers` (dict keyed by id) + `protocols` | ✅ list verified. Fields per server: `name, type, auth_type, backup_location, disk_limit_percent` (+ credentials — never return). Types (protocols): `ssh, softaws, ftp, sftp, dropbox, gdrive, onedrive` (7). Local (`-1`) is not in this map. |
 | `add_backup_server` | `add_backup_server=1, name, type (softaws/ssh/ftp), backup_location, aws_endpoint, aws_region, aws_bucketname, aws_accessKey, aws_secretKey, username, hostname, password, port` | 📄 add/edit documented. **Test connection** and **delete** have no listed CLI action — ❓ (UI has them). |
 | `users` | none — list cPanel users with home/uid/gid/domain/email/quota | ✅ read verified. |
-| `settings` | `editsettings=1, soft_email, off_subject, off_message, del_users_backup_retention, time_format, disable_sysbackup_restore, max_bg_process_autobackup, backup_conn_retries`; docs also show `backup_data_path` | 📄 write documented; ❓ **reading** current settings (see §6). |
-| `email` | `editemailsettings=1, mail (1=PHP/2=SMTP), mail_server, mail_port, mail_user, mail_pass` | 📄 write documented. |
-| `tasks` | none — returns `tasks` with `actid, uuid, user, action, action_txt, status_txt, status(0–100), progress, created, started, updated, ended, logs`, etc. | ✅ read verified — source for the Tasks screen (includes panel/cron tasks). |
+| `settings` | `editsettings=1, soft_email, off_subject, off_message, del_users_backup_retention, time_format, disable_sysbackup_restore, max_bg_process_autobackup, backup_conn_retries`; docs also show `backup_data_path` | ✅ **read verified** (without `editsettings`): `--api act=settings` returns a settings dict incl. `soft_email, off, off_subject, off_message, timezone, gzip, language, from_email, download_storage_limit, max_allowed_packet, sftp_timeout` (some fields such as `del_users_backup_retention` were not in 1.3.8's read payload). 📄 write documented, not executed. |
+| `email` | `editemailsettings=1, mail (1=PHP/2=SMTP), mail_server, mail_port, mail_user, mail_pass` | ✅ **read verified** (no params): `--api act=email` returns `mail, mail_server, mail_port, mail_user, notify_via_slack/discord/custom/pushbullet, webhook_*` (redact `mail_pass` and `webhook_pushbullet_token`). 📄 write documented, not executed. |
+| `tasks` | none — returns `{tasks: {actid: {...}}, num_res, cur_page, ...}` (`tasks` is a dict keyed by actid, not a list) | ✅ read verified — 50 tasks returned, `num_res` is the total (1319 on the test host); each task has `actid, uuid, user, action, action_txt, status_txt, status, progress, created, started, updated, ended, logs`. Source for the Tasks screen (includes panel/cron tasks). |
 | `backup_history` | none — global history list (`history[]`: `actid, status, started, action, ended, action_txt, elapsed_time, users{…}`) | ✅ read verified. |
 | `sync_backups` | `server_id` (CLI form: `--sync_backups --server_id=ID`) | 📄 not yet executed. |
 | `add_account_filters` | `add=1, filter_name, type (user/domain/plan/reseller), condition (is/is_not/contains), user` (or domain/plan/reseller value) | 📄 write documented; read via `act=backup` → `account_filters` (empty on test host). Edit/delete semantics ❓. |
@@ -49,10 +49,10 @@ Details from per-command `-h` (verified flags):
 |---|---|---|
 | `--backup` | `--user --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_method=compressed\|incremental_rsync\|incremental_restic\|incremental_borg] [--backup_server=ID] [--backup_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--notes=BASE64] [--skip_softaculous_backup] [--exclude_files] [--remote_backup=1] [--rotation_limit] [--schedule_id] [--schedule_type] [--master_task] [--auto=1]` | ✅ full/compressed/local verified; `--schedule_id`/`--auto=1` look like the cron's "run job now" path — ❓ verify for "Run now" on a job. |
 | `--restore` | `--user --filename --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_server] [--backup_method] [--restore_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--delete_existing] [--user_created] [--no_domain_conf] [--no_domain_dns] [--remote_restore=1] [--sel_restore=PATH(json)] [--master_task] [--initiator=root]` | ✅ full local compressed verified live (must print `Restore process completed`). Selective (`--sel_restore`), `--restore_contains`, remote restore ❓. |
-| `--download` | `--user --filename --sel_download=PATH(json selection) [--admin_download=1] [--taskID=ID]` | ❓ where the archive is written / stream; needed before the Download feature. Related: `--clear_old_downloads`, `/var/backuply/selection_download/`. |
+| `--download` | `--user --filename --sel_download=PATH(json selection) [--admin_download=1] [--taskID=ID]` | Usage line requires `--sel_download=PATH` (a file, not inline JSON). Archive location/stream still ❓ — probe before the Download feature. Related: `--clear_old_downloads`, `/var/backuply/selection_download/`. |
 | `--directory_backup` / `--directory_restore` | admin-only `type=directories`, paths/excludes, method/tech, server, restore via `--sel_restore` | 📄 separate "directories" backup type stored in `backup_directories.json`. ❓ not yet in scope of screens. |
 | `--list_accounts` | `--user=U` (that user's backups, oldest first), `--active`, `--orphaned`, `--json` | ✅ verified (`[{username,status,backups_count}]`, `[{filename,type,backup_method,date,tech,size,size_human}]`). |
-| `--backup_status` | `--running --pending --failed --warnings --completed --all --count --recent --id=ID --user --limit --json` | ✅ `--all --json` verified; `--id=ID` shows a task's reason/log — useful for task log view. |
+| `--backup_status` | `--running --pending --failed --warnings --completed --all --count --recent --id=ID --user --limit --json` | ✅ `--all --json` verified: `{summary: {running, pending, failed, warnings, successful}, tasks: {<status>: [{actid, user, display_user, action, status, status_label, status_txt, progress, started, ended, started_formatted}]}}` — `tasks` is a dict by status, values are lists. `--id=ID` shows a task's reason/log — useful for task log view. |
 | `--sync_backups` | `--server_id=ID` | ❓ verify (sync remote backups into local list). |
 | `--terminate_task` | `--id=ACTID` | ❓ verify (stop a running task). |
 | `--delete_backups` | for deleted users; `--force --retention_period=DAYS --force_repo_delete=1 --user --server_id --tech` | ❓ verify semantics; not "delete one backup". |
@@ -107,23 +107,31 @@ Details from per-command `-h` (verified flags):
 
 ## 5. Gaps to resolve before/while building (spec §7.4: report, don't fake)
 
-1. **No documented CLI action yet:** destination test-connection, destination delete, single-backup delete/bulk delete,
-   settings read-back, account-filter edit/delete, live log tails.
-   → Probe: the HTTP Admin API (`…/backuply/index.php?api=json&act=…` with a localhost-scoped API key + WHM session /
-   panel AJAX acts) or accept "not available via CLI" and surface that. Do not write Backuply's DB directly.
-2. **Download mechanics:** confirm what `--download` produces (file path/size/location), whether selection JSON is
-   mandatory (`sel_download`), and how to stream it through the agent.
+1. **No CLI action in `--api -h` (reported to the operator — do not fake):** destination **test connection**,
+   destination **delete**, single-backup **delete** / bulk delete, account-filter **delete**. The complete `--api -h`
+   action list is `backup, add_backup, backup_servers, add_backup_server, users, settings, email, tasks,
+   backup_history, sync_backups, add_account_filters` — no test/delete action exists. Only the panel UI (AJAX) has
+   them. → Operator decision: (a) leave these out/disabled with a clear note, or (b) approve probing the panel AJAX
+   endpoints (do not write Backuply's DB directly).
+2. **Download mechanics:** `--sel_download=PATH` is mandatory per usage; archive output location/stream still ❓.
 3. **Run job now:** confirm the cron-equivalent invocation (`--backup --schedule_id=… --auto=1` or a per-job trigger).
 4. **Selective restore:** verify `--type`/`--restore_contains`/`--sel_restore` on the test account per section 4.4.
-5. **Settings read:** find where Backuply stores current settings (config or DB) or an API read; `act=settings` only
-   documents updates.
-6. **Logs:** confirm exact log filenames for download/sync/restore logs after running those actions.
+5. ~~Settings read~~ **resolved**: `--api act=settings` and `--api act=email` without params return current settings
+   (see §1). Write path still to verify live.
+6. **Logs:** observed set `admin_backup.log, admin_enduser_backup.log, error_log.log, task_db.log,
+   install_packages.log, cache_clean.log, signing.log`; download/sync/restore log names appear only after running them.
 7. **Installer for missing Backuply:** capture the official install commands (cPanel/WHM, DirectAdmin, Webuzo) before
    writing the "install Backuply if missing" step of `/install.sh`.
 8. **Plugin files are ionCube-encoded** — no source reading; everything must come from docs, `-h` output and live probes.
 
 ## 6. Verified evidence log (newest first)
 
+- 2026-12-18 (WHM test host, read-only probes): `--api act=settings` (707 B settings dict), `--api act=email`
+  (mail mode/server/port/user + notify/webhook flags, secrets masked), `--api act=tasks` (`tasks` dict of 50 by actid,
+  `num_res=1319`), `--backup_status --all --json` (`summary` 4 failed / 37 successful; `tasks` dict by status with
+  lists), `--api act=backup_servers` (`backup_servers` dict keyed by id; 1 server `GDRIVE GAANG` gdrive `/backup/test1`,
+  `disk_limit_percent=95`; 7 protocols), `--download -h` (`--sel_download=PATH` mandatory), `--api -h` action list
+  (no delete/test actions), `/var/backuply/conf` and `/var/backuply/logs` listings.
 - 2026-12-18: `backuply --help` (full command list), `--api -h` action list, `--backup/-h`, `--restore -h`,
   `--download -h`, `--backup_status -h`, `--list_accounts -h`, `--sync_backups -h`, `--delete_backups -h`,
   `--clean_backups -h`, `--fix_ownership -h`, `--directory_backup -h`, `--directory_restore -h`, `--check_task_db -h`.
