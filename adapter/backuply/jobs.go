@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -495,152 +499,140 @@ func truthyValue(v any) bool {
 	return false
 }
 
-// RunJob triggers an existing Backuply job immediately with the cron-style
-// invocation verified on 1.3.8, once per selected user:
-//
-//	backuply --backup --user=U --type=T --admin_backup=1 --schedule_id=ID --schedule_type=TYPE --auto=1
+var runJobAllowedFlags = map[string]bool{
+	"admin_enduser_backup": true, "backup": true, "auto": true, "type": true,
+	"backup_method": true, "backup_server": true, "local_backup_path": true,
+	"remote_backup": true, "max_bg_process": true, "retry_limit": true,
+	"all_users": true, "rotation_limit": true, "schedule_id": true, "schedule_type": true,
+	"exclude_files": true, "backup_contains": true, "user": true, "skip_softaculous": true,
+	"backup_scheme": true, "skip_checks": true, "user_import": true,
+}
+
+var runJobValueRe = regexp.MustCompile(`^[A-Za-z0-9_./,@:=+%-]+$`)
+
+// ParseCronJobArgs extracts and validates the cli.php argv from Backuply's own
+// generated cron line for scheduleID. Only allowlisted flags and safe token
+// values pass; the tokens are executed with argv (never a shell).
+func ParseCronJobArgs(cronText, scheduleID string) ([]string, error) {
+	if scheduleID == "" {
+		return nil, errors.New("backuply: empty schedule id")
+	}
+	for _, line := range strings.Split(cronText, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		if i := strings.Index(l, ">>"); i >= 0 {
+			l = strings.TrimSpace(l[:i])
+		}
+		l = strings.TrimSpace(strings.TrimSuffix(l, "2>&1"))
+		if !strings.Contains(l, "--schedule_id="+scheduleID) {
+			continue
+		}
+		fields := strings.Fields(l)
+		idx := -1
+		for i, f := range fields {
+			if f == "cli.php" || strings.HasSuffix(f, "/cli.php") {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 || idx+1 >= len(fields) {
+			return nil, errors.New("backuply: cron line has no cli.php arguments")
+		}
+		argv := make([]string, 0, len(fields)-idx-1)
+		foundSID := false
+		for _, f := range fields[idx+1:] {
+			if !strings.HasPrefix(f, "--") {
+				return nil, fmt.Errorf("backuply: unexpected token %q in cron line", f)
+			}
+			name, val, hasVal := strings.Cut(strings.TrimPrefix(f, "--"), "=")
+			if !runJobAllowedFlags[name] {
+				return nil, fmt.Errorf("backuply: cron flag %q is not allowed", name)
+			}
+			if hasVal {
+				if len(val) > 512 || !runJobValueRe.MatchString(val) {
+					return nil, fmt.Errorf("backuply: unsafe value for cron flag %q", name)
+				}
+				if name == "schedule_id" && val == scheduleID {
+					foundSID = true
+				}
+			}
+			argv = append(argv, f)
+		}
+		if foundSID {
+			return argv, nil
+		}
+	}
+	return nil, fmt.Errorf("backuply: no Backuply cron entry found for schedule %q", scheduleID)
+}
+
+// findJobCronArgs searches the cron directory for a regular file whose name
+// starts with "backuply" containing a validated line for scheduleID.
+func (r *Real) findJobCronArgs(scheduleID string) ([]string, error) {
+	dir := r.opts.CronDir
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("backuply: read cron dir: %w", err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasPrefix(name, "backuply") || strings.Contains(name, "..") {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		st, err := os.Lstat(full)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		f, err := os.Open(full)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, 64<<10))
+		_ = f.Close()
+		if err != nil {
+			continue
+		}
+		if argv, err := ParseCronJobArgs(string(data), scheduleID); err == nil {
+			return argv, nil
+		}
+	}
+	return nil, fmt.Errorf("backuply: no Backuply cron entry found for schedule %q", scheduleID)
+}
+
+// RunJob triggers an existing Backuply job now by replaying that job's own
+// Backuply-generated cron invocation (cli.php --admin_enduser_backup ...) with
+// argv — never a shell. Verified on 1.3.8: the cron line writes the archive to
+// the job's destination and logs to admin_enduser_backup.log. (A plain
+// `backuply --backup --schedule_id=... --auto=1` is NOT equivalent: it wrote
+// to the data temp dir instead of the job's destination.)
 func (r *Real) RunJob(ctx context.Context, jobName string) (string, error) {
-	if strings.TrimSpace(jobName) == "" {
+	jobName = strings.TrimSpace(jobName)
+	if jobName == "" {
 		return "", errors.New("backuply: job name is required")
 	}
 	jobs, _, err := r.listJobsWithServers(ctx)
 	if err != nil {
 		return "", err
 	}
-	var jr *jobRecord
-	for i := range jobs {
-		if jobs[i].Name == jobName {
-			jr = &jobs[i]
+	scheduleID := ""
+	for _, j := range jobs {
+		if j.Name == jobName {
+			scheduleID = strings.TrimSpace(j.ScheduleID)
 			break
 		}
 	}
-	if jr == nil {
-		return "", fmt.Errorf("backuply: job %q not found", jobName)
+	if scheduleID == "" || scheduleID == "<nil>" {
+		return "", fmt.Errorf("backuply: job %q not found or has no schedule_id", jobName)
 	}
-	sid := strings.TrimSpace(jr.ScheduleID)
-	if sid == "" || sid == "<nil>" {
-		return "", fmt.Errorf("backuply: job %q has no schedule_id", jobName)
-	}
-	jtype := "full"
-	if v, ok := jr.Raw["type"]; ok && v != nil && strings.TrimSpace(fmt.Sprint(v)) != "" {
-		jtype = fmt.Sprint(v)
-	}
-	switch jtype {
-	case "full", "home", "databases", "mail", "data", "custom":
-	default:
-		return "", fmt.Errorf("backuply: job %q has unsupported type %q", jobName, jtype)
-	}
-	stype := scheduleTypeOf(jr.Raw)
-	users, err := r.jobUsers(ctx, jr.Raw)
+	argv, err := r.findJobCronArgs(scheduleID)
 	if err != nil {
 		return "", err
 	}
-	if len(users) == 0 {
-		return "", fmt.Errorf("backuply: job %q has no users to run", jobName)
-	}
-	var out strings.Builder
-	for _, u := range users {
-		args := []string{"--backup", "--user=" + u, "--type=" + jtype, "--admin_backup=1", "--schedule_id=" + sid}
-		if stype != "" {
-			args = append(args, "--schedule_type="+stype)
-		}
-		args = append(args, "--auto=1")
-		o, stderr, err := r.run(ctx, args...)
-		if o != "" {
-			out.WriteString(o)
-		}
-		if err != nil {
-			return out.String(), fmt.Errorf("backuply: run job %q for %s: %w: %s", jobName, u, err, truncate(strings.TrimSpace(stderr), 300))
-		}
-	}
-	if out.Len() == 0 {
-		return fmt.Sprintf("Job %s started for %d user(s)", jobName, len(users)), nil
-	}
-	return out.String(), nil
-}
-
-// scheduleTypeOf picks the Backuply --schedule_type value from a job record.
-func scheduleTypeOf(raw map[string]any) string {
-	for _, st := range []string{"hourly", "daily", "weekly", "monthly"} {
-		for _, k := range []string{st + "_schedule", st} {
-			if v, ok := raw[k]; ok && v != nil {
-				s := strings.TrimSpace(fmt.Sprint(v))
-				if s != "" && s != "0" && s != "false" && s != "<nil>" {
-					return st
-				}
-			}
-		}
-	}
-	return ""
-}
-
-// jobUsers resolves a job's selected_users into validated usernames. "all" or
-// empty means every account Backuply lists.
-func (r *Real) jobUsers(ctx context.Context, raw map[string]any) ([]string, error) {
-	switch v := raw["selected_users"].(type) {
-	case string:
-		s := strings.TrimSpace(v)
-		if s != "" && !strings.EqualFold(s, "all") && s != "<nil>" {
-			if strings.HasPrefix(s, "[") {
-				var arr []string
-				if json.Unmarshal([]byte(s), &arr) == nil && len(arr) > 0 {
-					return validRunUsers(arr), nil
-				}
-			}
-			return validRunUsers(strings.Split(s, ",")), nil
-		}
-	case []any:
-		arr := make([]string, 0, len(v))
-		for _, x := range v {
-			arr = append(arr, fmt.Sprint(x))
-		}
-		if len(arr) > 0 && !(len(arr) == 1 && strings.EqualFold(strings.TrimSpace(arr[0]), "all")) {
-			return validRunUsers(arr), nil
-		}
-	case map[string]any:
-		arr := make([]string, 0, len(v))
-		for _, x := range v {
-			arr = append(arr, fmt.Sprint(x))
-		}
-		if len(arr) > 0 {
-			return validRunUsers(arr), nil
-		}
-	}
-	accts, err := r.listAccounts(ctx)
+	out, stderr, err := r.opts.Exec(ctx, r.opts.BackuplyPHP, append([]string{r.opts.BackuplyCLI}, argv...)...)
 	if err != nil {
-		return nil, fmt.Errorf("backuply: list accounts for run: %w", err)
+		return out, fmt.Errorf("backuply: run job %q: %w: %s", jobName, err, truncate(strings.TrimSpace(stderr), 300))
 	}
-	users := make([]string, 0, len(accts))
-	for _, a := range accts {
-		users = append(users, a.Username)
-	}
-	return validRunUsers(users), nil
-}
-
-// validRunUsers keeps usernames that are safe to pass as --user=... values.
-func validRunUsers(in []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(in))
-	for _, raw := range in {
-		u := strings.TrimSpace(raw)
-		if u == "" || len(u) > 64 || seen[u] || !validRunUser(u) {
-			continue
-		}
-		seen[u] = true
-		out = append(out, u)
-	}
-	return out
-}
-
-func validRunUser(u string) bool {
-	if strings.HasPrefix(u, "-") {
-		return false
-	}
-	for _, r := range u {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
-			continue
-		}
-		return false
-	}
-	return true
+	return out, nil
 }

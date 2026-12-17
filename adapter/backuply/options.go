@@ -56,6 +56,12 @@ type Options struct {
 	// SQLite database path for read-only job discovery.
 	SQLitePath string // BACKUPLY_SQLITE_PATH
 
+	// Run-job-now: Backuply's own cron invocation (cli.php) and the directory
+	// holding Backuply-generated cron lines (/etc/cron.d/backuply*).
+	BackuplyPHP string // default "/usr/local/backuply/bin/php"
+	BackuplyCLI string // default "/usr/local/backuply/cli.php"
+	CronDir     string // default "/etc/cron.d"
+
 	// Timeout for a single CLI invocation (default 2 minutes; backups may run
 	// asynchronously via Backuply so this only waits for command acceptance).
 	CommandTimeout time.Duration
@@ -83,6 +89,15 @@ func (o Options) withDefaults() Options {
 	}
 	if o.APIUser == "" {
 		o.APIUser = "root"
+	}
+	if o.BackuplyPHP == "" {
+		o.BackuplyPHP = "/usr/local/backuply/bin/php"
+	}
+	if o.BackuplyCLI == "" {
+		o.BackuplyCLI = "/usr/local/backuply/cli.php"
+	}
+	if o.CronDir == "" {
+		o.CronDir = "/etc/cron.d"
 	}
 	if o.ResticCheckInterval <= 0 {
 		o.ResticCheckInterval = 6 * time.Hour
