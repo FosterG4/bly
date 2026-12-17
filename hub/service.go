@@ -777,7 +777,7 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 			return Command{}, errBadRequest("validation", "user is required for backup_now")
 		}
 		args["user"] = user
-	case proto.CmdEnableJob, proto.CmdDisableJob, proto.CmdDeleteJob:
+	case proto.CmdEnableJob, proto.CmdDisableJob, proto.CmdDeleteJob, proto.CmdRunJob:
 		job := strings.TrimSpace(in.JobName)
 		if job == "" {
 			return Command{}, errBadRequest("validation", "job_name is required for "+typ)

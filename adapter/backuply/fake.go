@@ -134,6 +134,25 @@ func (f *Fake) BackupNow(ctx context.Context, user string) (string, error) {
 	return "Backup started for " + user + " (fake adapter)", nil
 }
 
+func (f *Fake) RunJob(ctx context.Context, jobName string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.Jobs[jobName]; !ok {
+		return "", fmt.Errorf("fake: job %q not found", jobName)
+	}
+	now := f.Now()
+	f.Runs = append(f.Runs, proto.BackupRun{
+		ExternalKey: "job|" + jobName + "|" + now.Format(time.RFC3339),
+		User:        "demo",
+		Job:         jobName,
+		Type:        "full",
+		Status:      "completed",
+		StartedAt:   &now,
+		Size:        "128 MB",
+	})
+	return "Job " + jobName + " started (fake adapter)", nil
+}
+
 func (f *Fake) SetJobEnabled(ctx context.Context, jobName string, enabled bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

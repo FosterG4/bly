@@ -290,6 +290,7 @@ func roleCanAdmin(role string) bool { return role == "admin" }
 // operatorAllowedCommands are the only command types an operator may queue.
 var operatorAllowedCommands = map[string]bool{
 	"backup_now":    true,
+	"run_job":       true,
 	"restore_check": true,
 	"collect_state": true,
 }

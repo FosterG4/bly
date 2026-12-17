@@ -71,6 +71,23 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		}
 		return res
 
+	case proto.CmdRunJob:
+		job := fmt.Sprint(args["job_name"])
+		if job == "" || job == "<nil>" {
+			res.Error = "job_name is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		output, err = e.adapter.RunJob(ctx, job)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
 	case proto.CmdEnableJob, proto.CmdDisableJob:
 		job := fmt.Sprint(args["job_name"])
 		if job == "" || job == "<nil>" {

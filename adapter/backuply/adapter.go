@@ -24,6 +24,7 @@ type Adapter interface {
 	// Whitelisted control operations.
 	ApplyJob(ctx context.Context, spec map[string]any) (string, error)
 	DeleteJob(ctx context.Context, jobName string) (string, error)
+	RunJob(ctx context.Context, jobName string) (string, error)
 	BackupNow(ctx context.Context, user string) (string, error)
 	SetJobEnabled(ctx context.Context, jobName string, enabled bool) (string, error)
 	RefreshLicense(ctx context.Context) (string, error)

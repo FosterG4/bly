@@ -494,3 +494,153 @@ func truthyValue(v any) bool {
 	}
 	return false
 }
+
+// RunJob triggers an existing Backuply job immediately with the cron-style
+// invocation verified on 1.3.8, once per selected user:
+//
+//	backuply --backup --user=U --type=T --admin_backup=1 --schedule_id=ID --schedule_type=TYPE --auto=1
+func (r *Real) RunJob(ctx context.Context, jobName string) (string, error) {
+	if strings.TrimSpace(jobName) == "" {
+		return "", errors.New("backuply: job name is required")
+	}
+	jobs, _, err := r.listJobsWithServers(ctx)
+	if err != nil {
+		return "", err
+	}
+	var jr *jobRecord
+	for i := range jobs {
+		if jobs[i].Name == jobName {
+			jr = &jobs[i]
+			break
+		}
+	}
+	if jr == nil {
+		return "", fmt.Errorf("backuply: job %q not found", jobName)
+	}
+	sid := strings.TrimSpace(jr.ScheduleID)
+	if sid == "" || sid == "<nil>" {
+		return "", fmt.Errorf("backuply: job %q has no schedule_id", jobName)
+	}
+	jtype := "full"
+	if v, ok := jr.Raw["type"]; ok && v != nil && strings.TrimSpace(fmt.Sprint(v)) != "" {
+		jtype = fmt.Sprint(v)
+	}
+	switch jtype {
+	case "full", "home", "databases", "mail", "data", "custom":
+	default:
+		return "", fmt.Errorf("backuply: job %q has unsupported type %q", jobName, jtype)
+	}
+	stype := scheduleTypeOf(jr.Raw)
+	users, err := r.jobUsers(ctx, jr.Raw)
+	if err != nil {
+		return "", err
+	}
+	if len(users) == 0 {
+		return "", fmt.Errorf("backuply: job %q has no users to run", jobName)
+	}
+	var out strings.Builder
+	for _, u := range users {
+		args := []string{"--backup", "--user=" + u, "--type=" + jtype, "--admin_backup=1", "--schedule_id=" + sid}
+		if stype != "" {
+			args = append(args, "--schedule_type="+stype)
+		}
+		args = append(args, "--auto=1")
+		o, stderr, err := r.run(ctx, args...)
+		if o != "" {
+			out.WriteString(o)
+		}
+		if err != nil {
+			return out.String(), fmt.Errorf("backuply: run job %q for %s: %w: %s", jobName, u, err, truncate(strings.TrimSpace(stderr), 300))
+		}
+	}
+	if out.Len() == 0 {
+		return fmt.Sprintf("Job %s started for %d user(s)", jobName, len(users)), nil
+	}
+	return out.String(), nil
+}
+
+// scheduleTypeOf picks the Backuply --schedule_type value from a job record.
+func scheduleTypeOf(raw map[string]any) string {
+	for _, st := range []string{"hourly", "daily", "weekly", "monthly"} {
+		for _, k := range []string{st + "_schedule", st} {
+			if v, ok := raw[k]; ok && v != nil {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s != "" && s != "0" && s != "false" && s != "<nil>" {
+					return st
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// jobUsers resolves a job's selected_users into validated usernames. "all" or
+// empty means every account Backuply lists.
+func (r *Real) jobUsers(ctx context.Context, raw map[string]any) ([]string, error) {
+	switch v := raw["selected_users"].(type) {
+	case string:
+		s := strings.TrimSpace(v)
+		if s != "" && !strings.EqualFold(s, "all") && s != "<nil>" {
+			if strings.HasPrefix(s, "[") {
+				var arr []string
+				if json.Unmarshal([]byte(s), &arr) == nil && len(arr) > 0 {
+					return validRunUsers(arr), nil
+				}
+			}
+			return validRunUsers(strings.Split(s, ",")), nil
+		}
+	case []any:
+		arr := make([]string, 0, len(v))
+		for _, x := range v {
+			arr = append(arr, fmt.Sprint(x))
+		}
+		if len(arr) > 0 && !(len(arr) == 1 && strings.EqualFold(strings.TrimSpace(arr[0]), "all")) {
+			return validRunUsers(arr), nil
+		}
+	case map[string]any:
+		arr := make([]string, 0, len(v))
+		for _, x := range v {
+			arr = append(arr, fmt.Sprint(x))
+		}
+		if len(arr) > 0 {
+			return validRunUsers(arr), nil
+		}
+	}
+	accts, err := r.listAccounts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("backuply: list accounts for run: %w", err)
+	}
+	users := make([]string, 0, len(accts))
+	for _, a := range accts {
+		users = append(users, a.Username)
+	}
+	return validRunUsers(users), nil
+}
+
+// validRunUsers keeps usernames that are safe to pass as --user=... values.
+func validRunUsers(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		u := strings.TrimSpace(raw)
+		if u == "" || len(u) > 64 || seen[u] || !validRunUser(u) {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	return out
+}
+
+func validRunUser(u string) bool {
+	if strings.HasPrefix(u, "-") {
+		return false
+	}
+	for _, r := range u {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}

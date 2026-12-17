@@ -559,6 +559,7 @@ export function ServerDetail({ id }: { id: string }) {
   const [cmdDefaultType, setCmdDefaultType] = React.useState<string | undefined>(undefined);
   const [cmdDefaultUser, setCmdDefaultUser] = React.useState<string | undefined>(undefined);
   const [cmdDefaultFilename, setCmdDefaultFilename] = React.useState<string | undefined>(undefined);
+  const [cmdDefaultJobName, setCmdDefaultJobName] = React.useState<string | undefined>(undefined);
   const [bundleDialog, setBundleDialog] = React.useState(false);
   const [editDialog, setEditDialog] = React.useState(false);
   const [deleteDialog, setDeleteDialog] = React.useState(false);
@@ -622,10 +623,11 @@ export function ServerDetail({ id }: { id: string }) {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not generate install command'),
   });
 
-  const openCommand = (type: string, defaults?: { user?: string; filename?: string }) => {
+  const openCommand = (type: string, defaults?: { user?: string; filename?: string; jobName?: string }) => {
     setCmdDefaultType(type);
     setCmdDefaultUser(defaults?.user);
     setCmdDefaultFilename(defaults?.filename);
+    setCmdDefaultJobName(defaults?.jobName);
     setCmdDialog(true);
   };
 
@@ -1030,6 +1032,7 @@ export function ServerDetail({ id }: { id: string }) {
                       <th className="px-3 py-2 font-medium">Type</th>
                       <th className="px-3 py-2 font-medium">Retries</th>
                       <th className="px-3 py-2 font-medium">Excludes</th>
+                      <th className="px-3 py-2 font-medium">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1048,6 +1051,20 @@ export function ServerDetail({ id }: { id: string }) {
                           <td className="px-3 py-2 tabular">{String(spec.retry_limit ?? spec.max_retries ?? '0')}</td>
                           <td className="px-3 py-2 max-w-[220px] truncate font-mono text-[11px]" title={String(spec.exclude_files ?? '')}>
                             {String(spec.exclude_files ?? spec.exclude_paths ?? '—')}
+                          </td>
+                          <td className="px-3 py-2">
+                            {canOperate ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={!s.last_seen_at}
+                                onClick={() => openCommand('run_job', { jobName: j.name })}
+                              >
+                                <Play className="h-3.5 w-3.5" aria-hidden /> Run now
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">read-only</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1467,7 +1484,7 @@ export function ServerDetail({ id }: { id: string }) {
         </DialogContent>
       </Dialog>
 
-      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} defaultFilename={cmdDefaultFilename} />
+      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} defaultFilename={cmdDefaultFilename} defaultJobName={cmdDefaultJobName} />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
       <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
       <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />

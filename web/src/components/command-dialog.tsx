@@ -23,6 +23,7 @@ const COMMAND_LABELS: Record<string, string> = {
   disable_job: 'Disable job',
   apply_template: 'Apply template',
   delete_job: 'Delete job (destructive)',
+  run_job: 'Run job now',
   settings_update: 'Update settings',
   update: 'Update Backuply (destructive)',
 };
@@ -35,6 +36,7 @@ export function CommandDialog({
   defaultType,
   defaultUser,
   defaultFilename,
+  defaultJobName,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -43,6 +45,7 @@ export function CommandDialog({
   defaultType?: string;
   defaultUser?: string;
   defaultFilename?: string;
+  defaultJobName?: string;
 }) {
   const { me } = useAuth();
   const qc = useQueryClient();
@@ -54,7 +57,7 @@ export function CommandDialog({
   const [type, setType] = React.useState(defaultType && available.includes(defaultType) ? defaultType : available[0] ?? 'backup_now');
   const [user, setUser] = React.useState(defaultUser ?? '');
   const [filename, setFilename] = React.useState(defaultFilename ?? '');
-  const [jobName, setJobName] = React.useState('');
+  const [jobName, setJobName] = React.useState(defaultJobName ?? '');
   const [templateId, setTemplateId] = React.useState('');
   const [softEmail, setSoftEmail] = React.useState('');
   const [backupPath, setBackupPath] = React.useState('');
@@ -65,9 +68,10 @@ export function CommandDialog({
       setType(defaultType && available.includes(defaultType) ? defaultType : available[0] ?? 'backup_now');
       setUser(defaultUser ?? '');
       setFilename(defaultFilename ?? '');
+      setJobName(defaultJobName ?? '');
       setError('');
     }
-  }, [open, defaultType, defaultUser, defaultFilename, available]);
+  }, [open, defaultType, defaultUser, defaultFilename, defaultJobName, available]);
 
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api.templates(), enabled: open && type === 'apply_template' });
 
@@ -94,7 +98,7 @@ export function CommandDialog({
       if (!user.trim()) return setError('User is required');
       input.user = user.trim();
       if ((type === 'restore_check' || type === 'restore') && filename.trim()) input.filename = filename.trim();
-    } else if (type === 'enable_job' || type === 'disable_job' || type === 'delete_job') {
+    } else if (type === 'enable_job' || type === 'disable_job' || type === 'delete_job' || type === 'run_job') {
       if (!jobName.trim()) return setError('Job name is required');
       input.job_name = jobName.trim();
     } else if (type === 'apply_template') {
@@ -142,7 +146,7 @@ export function CommandDialog({
                 )}
               </>
             )}
-            {(type === 'enable_job' || type === 'disable_job' || type === 'delete_job') && (
+            {(type === 'enable_job' || type === 'disable_job' || type === 'delete_job' || type === 'run_job') && (
               <div>
                 <Label htmlFor="cmd-job">Job name</Label>
                 <Input id="cmd-job" value={jobName} onChange={(e) => setJobName(e.target.value)} placeholder="daily-full" />

@@ -86,7 +86,7 @@ Details from per-command `-h` (verified flags):
 | Job enable / disable | `act=backup update_status=1` | ✅ |
 | Job delete | `act=backup remove_schedule=1 delete_record=<key>` | ✅ |
 | Job clone | read job + `add_backup` with new name | ❓ verify all fields round-trip |
-| Job run now | `--backup --user=U --type=T --admin_backup=1 --schedule_id=ID --schedule_type=TYPE --auto=1` | ✅ verified live (per user) |
+| Job run now | `--backup --user=U --type=T --admin_backup=1 --schedule_id=ID --schedule_type=TYPE --auto=1` | ✅ verified live (per user); wired as command type `run_job` (job_name → adapter resolves schedule_id/type/users; operator allowed) + Jobs tab **Run now** button |
 | Backup servers list + types | `act=backup_servers` (+ `protocols`) | ✅ list, ✅ 7 types |
 | Destination add / edit | `act=add_backup_server` | 📄 not executed live yet |
 | Destination **test connection** | UI button; not in `--api -h` | ❓ no documented CLI action — probe HTTP Admin API / report if none |
