@@ -1,0 +1,583 @@
+openapi: 3.1.0
+info:
+  title: GBackup dashboard API
+  version: "1.0.0"
+  description: |
+    JSON API for the GBackup web console (`/api/v1`). The Go hub is the only
+    backend. Sessions use a `__Host-gbackup_session` cookie (HttpOnly, Secure,
+    SameSite=Strict). Roles: `viewer` (read), `operator` (backup_now,
+    restore_check, collect_state + drift refresh), `admin` (everything).
+    Destructive commands (`update`, `apply_template`, `delete_job`) are always
+    created as `awaiting_confirm` and need a separate confirm request.
+servers:
+  - url: /api/v1
+paths:
+  /auth/login:
+    post:
+      summary: Sign in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Session cookie set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { user: { $ref: '#/components/schemas/User' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post:
+      summary: Sign out and revoke session
+      responses: { '200': { description: OK } }
+  /auth/me:
+    get:
+      summary: Current user and hub info
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  hub_url: { type: string }
+                  hub_version: { type: string }
+                  protocol: { type: string }
+                  command_types: { type: array, items: { type: string } }
+                  operator_commands: { type: array, items: { type: string } }
+                  session_idle_seconds: { type: integer }
+                  session_absolute_seconds: { type: integer }
+  /auth/password:
+    post:
+      summary: Change own password (revokes other sessions)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 12 }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '401': { $ref: '#/components/responses/Error' } }
+  /overview:
+    get:
+      summary: Dashboard overview
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checked_at: { type: string, format: date-time }
+                  stats: { $ref: '#/components/schemas/OverviewStats' }
+                  alerts: { type: array, items: { $ref: '#/components/schemas/Alert' } }
+                  servers: { type: array, items: { $ref: '#/components/schemas/Server' } }
+                  recent_runs: { type: array, items: { $ref: '#/components/schemas/Run' } }
+                  drift_count: { type: integer }
+  /alerts:
+    get:
+      summary: Active alerts
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { alerts: { type: array, items: { $ref: '#/components/schemas/Alert' } } }
+  /stats/runs:
+    get:
+      summary: Backup results per day
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 14 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  days: { type: integer }
+                  series: { type: array, items: { $ref: '#/components/schemas/RunDay' } }
+  /clients:
+    get:
+      summary: List clients
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { clients: { type: array, items: { $ref: '#/components/schemas/Client' } } } } } } }
+    post:
+      summary: Create client (admin)
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/ClientInput' } } }
+      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /clients/{id}:
+    patch:
+      summary: Update client (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/ClientInput' } } }
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+    delete:
+      summary: Delete client and cascade (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /groups:
+    get:
+      summary: List groups
+      parameters: [ { name: client_id, in: query, schema: { type: string } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { groups: { type: array, items: { $ref: '#/components/schemas/Group' } } } } } } } }
+    post:
+      summary: Create group (admin)
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { client_id: { type: string }, name: { type: string } } } } }
+      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /groups/{id}:
+    delete:
+      summary: Delete group (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /servers:
+    get:
+      summary: List servers
+      parameters:
+        - { name: client_id, in: query, schema: { type: string } }
+        - { name: group_id, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [healthy, offline, disabled] } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { servers: { type: array, items: { $ref: '#/components/schemas/Server' } } } } } } } }
+    post:
+      summary: Register server (admin)
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/ServerInput' } } }
+      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /servers/{id}:
+    get:
+      summary: Server detail with desired jobs, drift, runs, commands
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server: { $ref: '#/components/schemas/Server' }
+                  desired: { type: array, items: { $ref: '#/components/schemas/DesiredTemplate' } }
+                  drift: { type: array, items: { $ref: '#/components/schemas/Drift' } }
+                  runs: { type: array, items: { $ref: '#/components/schemas/Run' } }
+                  commands: { type: array, items: { $ref: '#/components/schemas/Command' } }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      summary: Update server name/group (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { name: { type: string }, group_id: { type: string } } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+    delete:
+      summary: Delete server (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /servers/{id}/bundle:
+    post:
+      summary: Issue agent bundle (admin). Contains a private key; returned once with Cache-Control no-store.
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses:
+        '200':
+          description: Bundle JSON
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentBundle' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /templates:
+    get:
+      summary: List templates
+      parameters: [ { name: client_id, in: query, schema: { type: string } } ]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { templates: { type: array, items: { $ref: '#/components/schemas/Template' } } } } } } } }
+    post:
+      summary: Create template (admin)
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateInput' } } }
+      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /templates/{id}:
+    patch:
+      summary: Update template (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/TemplateInput' } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+    delete:
+      summary: Delete template (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /assignments:
+    get:
+      summary: List assignments
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { assignments: { type: array, items: { $ref: '#/components/schemas/Assignment' } } } } } } } }
+    post:
+      summary: Create assignment (admin)
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/AssignmentInput' } } }
+      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /assignments/{id}:
+    patch:
+      summary: Update assignment enabled/canary (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { canary_server_id: { type: string }, enabled: { type: boolean } } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+    delete:
+      summary: Delete assignment (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /assignments/{id}/promote:
+    post:
+      summary: Promote canary rollout fleet-wide (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /commands:
+    get:
+      summary: List commands (cursor paginated, filtered server-side)
+      parameters:
+        - { name: server_id, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { commands: { type: array, items: { $ref: '#/components/schemas/Command' } }, next_cursor: { type: string } } } } } } }
+  /servers/{id}/commands:
+    post:
+      summary: Queue a command. Destructive types are created as awaiting_confirm.
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/CommandInput' } } }
+      responses: { '201': { description: Created, content: { application/json: { schema: { type: object, properties: { command: { $ref: '#/components/schemas/Command' } } } } } }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /commands/{id}/confirm:
+    post:
+      summary: Confirm an awaiting_confirm command (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /commands/{id}/cancel:
+    post:
+      summary: Cancel a pending or awaiting_confirm command (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /runs:
+    get:
+      summary: List runs (cursor paginated, filtered server-side)
+      parameters:
+        - { name: server_id, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: Search job, user, message or server name }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { runs: { type: array, items: { $ref: '#/components/schemas/Run' } }, next_cursor: { type: string } } } } } } }
+  /drift:
+    get:
+      summary: List drift
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { drift: { type: array, items: { $ref: '#/components/schemas/Drift' } } } } } } } }
+  /drift/refresh:
+    post:
+      summary: Recompute drift for all servers (operator or admin)
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' } }
+  /audit:
+    get:
+      summary: List audit entries (read-only, cursor paginated)
+      parameters:
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: entity_type, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { entries: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }, next_cursor: { type: string } } } } } } }
+  /users:
+    get:
+      summary: List users (admin)
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { users: { type: array, items: { $ref: '#/components/schemas/User' } } } } } } }, '403': { $ref: '#/components/responses/Error' } }
+    post:
+      summary: Create user (admin)
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { username: { type: string }, password: { type: string }, role: { type: string, enum: [viewer, operator, admin] } } } } }
+      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /users/{id}:
+    patch:
+      summary: Update user role/username (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+    delete:
+      summary: Delete user (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /users/{id}/password:
+    post:
+      summary: Reset user password (admin)
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { new_password: { type: string } } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
+components:
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            fields: { type: object, additionalProperties: { type: string } }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { type: string, enum: [viewer, operator, admin] }
+    Client:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        notes: { type: string }
+        created_at: { type: string, format: date-time }
+    ClientInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        notes: { type: string }
+    Group:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string }
+        client_name: { type: string }
+        name: { type: string }
+    Server:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string }
+        client_name: { type: string }
+        group_id: { type: string }
+        group_name: { type: string }
+        name: { type: string }
+        hostname: { type: string }
+        status: { type: string }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        agent_version: { type: string }
+        adapter_version: { type: string }
+        adapter_mode: { type: string }
+        capabilities: { type: array, items: { type: string } }
+        inventory: { type: object, additionalProperties: true }
+        backuply_version: { type: string }
+        panel: { type: string }
+        panel_version: { type: string }
+        os: { type: string }
+        license_type: { type: string }
+        license_status: { type: string }
+        license_licensed_to: { type: string }
+        license_valid_till: { type: string }
+        backup_data_path: { type: string }
+        disk: { type: array, items: { type: object, additionalProperties: true } }
+        jobs: { type: array, items: { type: object, additionalProperties: true } }
+        backup_status_raw: { type: string }
+        task_db_raw: { type: string }
+        restic: { type: [object, 'null'], additionalProperties: true }
+        errors: { type: array, items: { type: object, additionalProperties: true } }
+        warnings: { type: array, items: { type: string } }
+        heartbeat_healthy: { type: boolean }
+        heartbeat_age_sec: { type: integer }
+    ServerInput:
+      type: object
+      required: [name, client_id]
+      properties:
+        name: { type: string }
+        client_id: { type: string }
+        group_id: { type: string }
+        hostname: { type: string }
+    AgentBundle:
+      type: object
+      properties:
+        server_id: { type: string }
+        server_name: { type: string }
+        hub_url: { type: string }
+        token: { type: string }
+        ca_cert_pem: { type: string }
+        agent_cert_pem: { type: string }
+        agent_key_pem: { type: string }
+        hub_public_key: { type: string }
+        protocol_version: { type: string }
+        issued_at: { type: string }
+    Template:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string }
+        client_name: { type: string }
+        name: { type: string }
+        description: { type: string }
+        spec: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TemplateInput:
+      type: object
+      required: [name, spec]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        client_id: { type: string }
+        spec: { type: object, additionalProperties: true }
+    Assignment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        template_id: { type: string }
+        template_name: { type: string }
+        group_id: { type: string }
+        group_name: { type: string }
+        server_id: { type: string }
+        server_name: { type: string }
+        canary_server_id: { type: string }
+        canary_name: { type: string }
+        promoted: { type: boolean }
+        rollout_canary: { type: boolean }
+        enabled: { type: boolean }
+        spec: { type: object, additionalProperties: true }
+    AssignmentInput:
+      type: object
+      required: [template_id]
+      properties:
+        template_id: { type: string }
+        group_id: { type: string }
+        server_id: { type: string }
+        canary_server_id: { type: string }
+    Command:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        server_id: { type: string }
+        server_name: { type: string }
+        type: { type: string }
+        args: { type: object, additionalProperties: true }
+        args_raw: { type: string }
+        status: { type: string, enum: [awaiting_confirm, pending, dispatched, succeeded, failed, rejected, cancelled] }
+        confirmed: { type: boolean }
+        destructive: { type: boolean }
+        issued_at: { type: [string, 'null'], format: date-time }
+        dispatched_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        exit_code: { type: [integer, 'null'] }
+        output: { type: string }
+        error: { type: string }
+        requested_by: { type: string }
+        created_at: { type: string, format: date-time }
+    CommandInput:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string }
+        user: { type: string }
+        job_name: { type: string }
+        template_id: { type: string }
+        soft_email: { type: string }
+        backup_data_path: { type: string }
+        filename: { type: string }
+    Run:
+      type: object
+      properties:
+        id: { type: string }
+        server_id: { type: string }
+        server_name: { type: string }
+        kind: { type: string }
+        user_name: { type: string }
+        job_name: { type: string }
+        backup_type: { type: string }
+        status: { type: string }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        size: { type: string }
+        message: { type: string }
+        details: { type: object, additionalProperties: true }
+    RunDay:
+      type: object
+      properties:
+        day: { type: string }
+        success: { type: integer }
+        failed: { type: integer }
+        running: { type: integer }
+        other: { type: integer }
+        total: { type: integer }
+    Drift:
+      type: object
+      properties:
+        server_id: { type: string }
+        server_name: { type: string }
+        template_id: { type: string }
+        job_name: { type: string }
+        kind: { type: string }
+        detail: { type: object, additionalProperties: true }
+        updated_at: { type: string, format: date-time }
+    DesiredTemplate:
+      type: object
+      properties:
+        AssignmentID: { type: string }
+        TemplateID: { type: string }
+        TemplateName: { type: string }
+        Spec: { type: object, additionalProperties: true }
+    Alert:
+      type: object
+      properties:
+        level: { type: string }
+        kind: { type: string }
+        server_id: { type: string }
+        server: { type: string }
+        message: { type: string }
+        since: { type: string }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        actor: { type: string }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: string }
+        detail: { type: object, additionalProperties: true }
+    OverviewStats:
+      type: object
+      properties:
+        servers_total: { type: integer }
+        servers_healthy: { type: integer }
+        servers_offline: { type: integer }
+        failed_runs_24h: { type: integer }
+        drift_count: { type: integer }
+        disk_low_count: { type: integer }

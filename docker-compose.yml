@@ -1,0 +1,81 @@
+# GBackup local stack: PostgreSQL + hub (API/agent/scheduler) + Next.js dashboard.
+#
+# One command: docker compose up -d --build
+#   Dashboard: http://localhost:3000   (login: admin / GBACKUP_ADMIN_PASSWORD)
+#   Hub API:   https://localhost:8443  (certificate from the hub's internal CA)
+#
+# The defaults below are DEV-ONLY (password and KEK are not secrets you should
+# reuse). Override them through the environment or a local, gitignored .env.
+name: gbackup
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: gbackup
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gbackup"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  hub:
+    build:
+      context: .
+      dockerfile: docker/hub.Dockerfile
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/gbackup?sslmode=disable
+      GBACKUP_HUB_ADDR: 0.0.0.0:8443
+      # Address agents use to reach the hub (bundles embed it). Change this
+      # when agents connect to a different host/port.
+      GBACKUP_HUB_PUBLIC_URL: ${GBACKUP_HUB_PUBLIC_URL:-https://127.0.0.1:8443}
+      # Extra SANs: "hub" is the compose service name the dashboard proxies to.
+      GBACKUP_HUB_SANS: ${GBACKUP_HUB_SANS:-hub}
+      GBACKUP_ADMIN_USER: ${GBACKUP_ADMIN_USER:-admin}
+      GBACKUP_ADMIN_PASSWORD: ${GBACKUP_ADMIN_PASSWORD:-gbackup-change-me-1234}
+      GBACKUP_KEK: ${GBACKUP_KEK:-a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90}
+      GBACKUP_DASHBOARD_ORIGIN: ${GBACKUP_DASHBOARD_ORIGIN:-http://localhost:3000,http://127.0.0.1:3000}
+      GBACKUP_POLL_SECONDS: ${GBACKUP_POLL_SECONDS:-10}
+      GBACKUP_CA_CERT_FILE: /certs/hub-ca.crt
+    volumes:
+      - certs:/certs
+    ports:
+      - "127.0.0.1:8443:8443"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --cacert /certs/hub-ca.crt https://localhost:8443/healthz >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        GBACKUP_HUB_URL: https://hub:8443
+    environment:
+      GBACKUP_HUB_URL: https://hub:8443
+      NODE_EXTRA_CA_CERTS: /certs/hub-ca.crt
+    volumes:
+      - certs:/certs:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      hub:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/login || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:
+  certs:

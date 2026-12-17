@@ -1,0 +1,261 @@
+openapi: 3.1.0
+info:
+  title: GBackup agent-hub protocol
+  version: "1.0.0"
+  description: |
+    Versioned HTTPS+JSON protocol (v1) between the GBackup hub and the
+    co-located Backuply agents. Transport is TLS 1.2+; agents authenticate with
+    an mTLS client certificate (CN = server_id) issued by the hub CA, or with a
+    one-time enrollment token in `X-Agent-Token`. Commands in responses are
+    signed with the hub's ed25519 key; agents verify the signature before
+    executing and reject anything outside the whitelist.
+servers:
+  - url: https://hub.example.com
+    description: Hub base URL (TLS, internal CA)
+paths:
+  /agent/v1/sync:
+    post:
+      operationId: sync
+      summary: Push actual state and pull desired state + signed commands
+      security:
+        - agentCert: []
+        - agentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncRequest'
+      responses:
+        '200':
+          description: Next poll interval, desired jobs and signed commands
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncResponse'
+        '401': { description: Missing or invalid credentials }
+        '403': { description: Server disabled }
+        '426': { description: Unsupported protocol version }
+  /agent/v1/commands/{id}/result:
+    post:
+      operationId: reportCommandResult
+      summary: Report the outcome of a signed command
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      security:
+        - agentCert: []
+        - agentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandResult'
+      responses:
+        '200':
+          description: Result recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        '404': { description: Command not found for this server }
+        '409': { description: Command is not in dispatched state }
+  /healthz:
+    get:
+      operationId: health
+      summary: Liveness check (no auth)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  time: { type: string, format: date-time }
+  /metrics:
+    get:
+      operationId: metrics
+      summary: Prometheus text exposition
+      responses:
+        '200':
+          description: Metrics
+          content:
+            text/plain:
+              schema: { type: string }
+components:
+  securitySchemes:
+    AgentCert:
+      type: mutualTLS
+      description: Client certificate issued by the hub CA, CN = server_id
+    AgentToken:
+      type: apiKey
+      in: header
+      name: X-Agent-Token
+      description: One-time enrollment token (revocable by re-issuing the bundle)
+  schemas:
+    SyncRequest:
+      type: object
+      required: [protocol_version, agent_version, report]
+      properties:
+        protocol_version: { type: string, const: "1" }
+        agent_version: { type: string }
+        report: { $ref: '#/components/schemas/Report' }
+    SyncResponse:
+      type: object
+      required: [protocol_version, server, hub_public_key, desired_jobs, commands, next_poll_seconds]
+      properties:
+        protocol_version: { type: string, const: "1" }
+        server:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            backup_data_path: { type: string }
+            poll_seconds: { type: integer }
+        hub_public_key:
+          type: string
+          description: base64-encoded raw 32-byte ed25519 public key
+        desired_jobs:
+          type: array
+          items: { $ref: '#/components/schemas/DesiredJob' }
+        commands:
+          type: array
+          items: { $ref: '#/components/schemas/SignedCommand' }
+        next_poll_seconds: { type: integer }
+    DesiredJob:
+      type: object
+      required: [job_name, template_id, spec]
+      properties:
+        job_name: { type: string }
+        template_id: { type: string }
+        template_name: { type: string }
+        spec: { type: object, additionalProperties: true }
+    SignedCommand:
+      type: object
+      required: [id, server_id, type, args, issued_at, signature, key_id]
+      properties:
+        id: { type: string, format: uuid }
+        server_id: { type: string }
+        type:
+          type: string
+          enum: [apply_template, backup_now, enable_job, disable_job, delete_job, refresh_license, update, settings_update, collect_state, restore_check, restore]
+        args:
+          type: object
+          description: Exact JSON bytes covered by the signature (compact).
+        issued_at: { type: string, format: date-time }
+        signature:
+          type: string
+          description: base64 ed25519 signature over `id\Nserver_id\nNtype\nNargs\nNissued_at_unix`
+        key_id: { type: string }
+    Report:
+      type: object
+      required: [collected_at, inventory, adapter]
+      properties:
+        collected_at: { type: string, format: date-time }
+        inventory: { $ref: '#/components/schemas/Inventory' }
+        disk:
+          type: array
+          items: { $ref: '#/components/schemas/DiskUsage' }
+        jobs:
+          type: array
+          items: { $ref: '#/components/schemas/ActualJob' }
+        backup_runs:
+          type: array
+          items: { $ref: '#/components/schemas/BackupRun' }
+        backup_status_raw: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              source: { type: string }
+              line: { type: string }
+              at: { type: string, format: date-time }
+        restic:
+          type: object
+          properties:
+            snapshots: { type: integer }
+            ok: { type: boolean }
+            message: { type: string }
+            last_check_at: { type: string, format: date-time }
+        task_db_raw: { type: string }
+        adapter:
+          type: object
+          properties:
+            name: { type: string }
+            version: { type: string }
+            mode: { type: string, enum: [real, fake, error] }
+        capabilities:
+          type: array
+          items: { type: string }
+        warnings:
+          type: array
+          items: { type: string }
+    Inventory:
+      type: object
+      properties:
+        hostname: { type: string }
+        os: { type: string }
+        panel: { type: string }
+        panel_version: { type: string }
+        backuply_version: { type: string }
+        backup_data_path: { type: string }
+        license:
+          type: object
+          properties:
+            type: { type: string }
+            status: { type: string }
+            licensed_to: { type: string }
+            valid_till: { type: string }
+            updates_till: { type: string }
+    DiskUsage:
+      type: object
+      properties:
+        path: { type: string }
+        total_bytes: { type: integer }
+        free_bytes: { type: integer }
+        used_bytes: { type: integer }
+    ActualJob:
+      type: object
+      properties:
+        name: { type: string }
+        enabled: { type: boolean }
+        spec: { type: object, additionalProperties: true }
+        last_run: { type: object, additionalProperties: true }
+        source: { type: string }
+    BackupRun:
+      type: object
+      properties:
+        external_key: { type: string }
+        user: { type: string }
+        job: { type: string }
+        type: { type: string }
+        status: { type: string }
+        started_at: { type: string, format: date-time }
+        size: { type: string }
+    CommandResult:
+      type: object
+      required: [status, exit_code, started_at, finished_at]
+      properties:
+        status: { type: string, enum: [succeeded, failed, rejected] }
+        exit_code: { type: integer }
+        output: { type: string }
+        error: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        run:
+          type: object
+          properties:
+            kind: { type: string }
+            user_name: { type: string }
+            job_name: { type: string }
+            status: { type: string }
+            message: { type: string }
+        report: { $ref: '#/components/schemas/Report' }

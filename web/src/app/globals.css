@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* "The Register" design tokens. Components use these variables only, never
+   raw hex values. Palette: drafting-paper canvas, blueprint-ink accent,
+   verdigris/ochre/oxide for status so blue is never mistaken for "healthy". */
+:root {
+  --background: #edf0f5;
+  --surface: #ffffff;
+  --surface-muted: #f4f6fa;
+  --border: #d3dae6;
+  --border-strong: #8794a8; /* form control boundary: 3:1 against surface/canvas */
+  --text: #0f1728;
+  --text-muted: #55627a;
+  --primary: #1e45b8;
+  --on-primary: #ffffff;
+  --primary-hover: #17389b;
+  --primary-soft: #e2e9fa;
+  --ok: #0a6e53;
+  --ok-soft: #dcf2ea;
+  --warning: #8f5607;
+  --warning-soft: #faefd6;
+  --danger: #b3261e;
+  --danger-soft: #fbe3e1;
+  --ring: #1e45b8;
+  --grid-dot: rgba(15, 23, 40, 0.09);
+  --radius: 8px;
+}
+
+.dark {
+  --background: #0a0f1a;
+  --surface: #111827;
+  --surface-muted: #18233a;
+  --border: #26344d;
+  --border-strong: #62789c;
+  --text: #e8eef7;
+  --text-muted: #93a2ba;
+  --primary: #8aa8ff;
+  --on-primary: #0a1433;
+  --primary-hover: #a8beff;
+  --primary-soft: #1b2b55;
+  --ok: #43d3a3;
+  --ok-soft: #0f3a30;
+  --warning: #f0b34c;
+  --warning-soft: #3d2c0e;
+  --danger: #ff8378;
+  --danger-soft: #44191b;
+  --ring: #8aa8ff;
+  --grid-dot: rgba(232, 238, 247, 0.07);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-foreground: var(--text);
+  --color-muted-foreground: var(--text-muted);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-ring: var(--ring);
+  --radius-card: var(--radius);
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-familjen), var(--font-archivo), ui-sans-serif, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html, body {
+  background-color: var(--background);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Drafting-paper dot grid: the register's canvas. Faint enough to stay out of
+   the way of dense tables; cards sit on top with their own surface. */
+body {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-attachment: fixed;
+}
+
+::selection {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Data tables read as ledger sheets: mono uppercase column heads, tabular
+   figures everywhere. Pages keep their own cell padding and borders. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+table thead th {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Blueprint grid for the login cover: major + minor rulings, like a plan. */
+.bp-grid {
+  background-color: #0d1830;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
+  background-position: -1px -1px;
+}
+
+/* Soft skeleton shimmer */
+@keyframes pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+.skeleton { animation: pulse-soft 1.6s ease-in-out infinite; background: var(--surface-muted); border-radius: 4px; }

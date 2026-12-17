@@ -1,0 +1,146 @@
+---
+- name: Provision Backuply Server and GBackup agent
+  hosts: backuply_servers
+  become: true
+  vars:
+    backuply_installer_url: https://a.softaculous.com/backuply-server/files/install.sh
+    # SHA-256 of the installer script downloaded 2026-12-16 (1838 bytes).
+    # The installer may change upstream; re-verify and update this checksum
+    # out-of-band before running. Recompute with:
+    #   curl -fsSL https://a.softaculous.com/backuply-server/files/install.sh | sha256sum
+    backuply_installer_checksum: "sha256:2d8ebdaefb0f67bac052710436e5496269f4ae486a2aa14836d9a47e880b03a8"
+    gbackup_agent_bin_src: "{{ playbook_dir }}/../../bin/gbackup-agent"
+    gbackup_agent_bin_dest: /usr/local/bin/gbackup-agent
+    gbackup_agent_config_dir: /etc/gbackup
+    gbackup_agent_bundle: ""            # path to agent-<server-id>.json on the controller
+    backuply_soft_email: ""
+    backuply_data_path: ""
+    # Optional: call the Backuply Settings API from the server after install.
+    # Off by default. On cPanel/WHM the plugin path is /cgi/backuply/index.php
+    # (not /backuply/index.php), and a Backuply API key alone cannot authenticate:
+    # whm/cpsrvd requires a WHM session cookie obtained via WHM API
+    # `create_user_session` (or Basic auth with root). This task uses neither,
+    # so it fails on stock cPanel unless adjusted. Not required for GBackup
+    # operation — the agent manages jobs via `backuply --api` CLI.
+    backuply_settings_api_enabled: false
+
+  tasks:
+    - name: Check whether Backuply is already installed
+      ansible.builtin.stat:
+        path: /usr/local/backuply
+      register: backuply_dir
+
+    - name: Install Backuply Server (root installer)
+      when: not backuply_dir.stat.exists
+      block:
+        - name: Download installer
+          ansible.builtin.get_url:
+            url: "{{ backuply_installer_url }}"
+            dest: /root/backuply.sh
+            mode: "0755"
+            checksum: "{{ backuply_installer_checksum }}"
+
+        - name: Run installer
+          ansible.builtin.command: /root/backuply.sh
+          args:
+            creates: /usr/local/backuply
+
+        - name: Remove installer
+          ansible.builtin.file:
+            path: /root/backuply.sh
+            state: absent
+
+    - name: Verify Backuply binary
+      ansible.builtin.command: /usr/local/backuply/bin/backuply -v
+      register: backuply_version
+      changed_when: false
+      failed_when: backuply_version.rc != 0
+
+    - name: Allow outbound access to Softaculous mirrors
+      ansible.builtin.iptables:
+        chain: OUTPUT
+        protocol: tcp
+        destination_port: "443"
+        state: present
+        comment: gbackup-softaculous
+      when: false  # enable with your firewall strategy; documented mirrors in backuply docs
+
+    - name: Create agent config directory
+      ansible.builtin.file:
+        path: "{{ gbackup_agent_config_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Install GBackup agent binary
+      ansible.builtin.copy:
+        src: "{{ gbackup_agent_bin_src }}"
+        dest: "{{ gbackup_agent_bin_dest }}"
+        mode: "0755"
+      notify: restart gbackup-agent
+
+    - name: Install systemd unit
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../agent/systemd/gbackup-agent.service"
+        dest: /etc/systemd/system/gbackup-agent.service
+        mode: "0644"
+      notify:
+        - daemon-reload
+        - restart gbackup-agent
+
+    - name: Deliver agent bundle (mode 0600)
+      ansible.builtin.copy:
+        src: "{{ gbackup_agent_bundle }}"
+        dest: "{{ gbackup_agent_config_dir }}/agent.json"
+        mode: "0600"
+      no_log: true
+      when: gbackup_agent_bundle | length > 0
+      notify: restart gbackup-agent
+
+    - name: Write agent environment overrides
+      ansible.builtin.copy:
+        dest: "{{ gbackup_agent_config_dir }}/agent.env"
+        mode: "0600"
+        force: false # keep operator edits such as the API key
+        content: |
+          # Backuply adapter configuration (read by the agent at startup)
+          BACKUPLY_LOG_DIR=/var/backuply/logs
+          BACKUPLY_DATA_PATH={{ backuply_data_path }}
+          # Uncomment after creating a 127.0.0.1-restricted API key in Backuply UI:
+          # BACKUPLY_API_URL=https://127.0.0.1:2087/backuply/index.php
+          # BACKUPLY_API_USER=root
+          # BACKUPLY_API_KEY=CHANGE_ME
+          # BACKUPLY_API_CA=/etc/gbackup/panel-ca.crt
+      notify: restart gbackup-agent
+
+    - name: Enable and start gbackup-agent
+      ansible.builtin.systemd:
+        name: gbackup-agent
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Call Backuply Settings API locally (optional)
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:2087/backuply/index.php?api=json&act=settings"
+        method: POST
+        body_format: form-urlencoded
+        body:
+          apiuser: root
+          apikey: "{{ lookup('env', 'BACKUPLY_API_KEY') }}"
+          editsettings: "1"
+          soft_email: "{{ backuply_soft_email }}"
+          backup_data_path: "{{ backuply_data_path }}"
+        validate_certs: true
+        ca_path: /etc/gbackup/panel-ca.crt
+      when: backuply_settings_api_enabled | bool and backuply_soft_email | length > 0
+      changed_when: false
+      no_log: true
+
+  handlers:
+    - name: daemon-reload
+      ansible.builtin.systemd:
+        daemon_reload: true
+    - name: restart gbackup-agent
+      ansible.builtin.systemd:
+        name: gbackup-agent
+        state: restarted

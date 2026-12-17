@@ -1,0 +1,14 @@
+.git
+bin/
+*.exe
+*.log
+.env
+web/node_modules/
+web/.next/
+web/certs/
+web/test-results/
+web/playwright-report/
+web/tsconfig.tsbuildinfo
+*.crt
+*.key
+*.pem

@@ -1,0 +1,276 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/gbackup/gbackup/adapter/backuply"
+	"github.com/gbackup/gbackup/proto"
+)
+
+// Executor runs verified commands through the Backuply adapter.
+type Executor struct {
+	adapter backuply.Adapter
+	serverID string
+}
+
+func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.CommandResultRequest {
+	started := time.Now().UTC()
+	res := proto.CommandResultRequest{StartedAt: started, Status: "failed"}
+	var args map[string]any
+	if len(cmd.Args) > 0 {
+		if err := json.Unmarshal(cmd.Args, &args); err != nil {
+			res.Error = "invalid command args: " + err.Error()
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+
+	var output string
+	var err error
+	switch cmd.Type {
+	case proto.CmdCollectState:
+		rep, rerr := e.adapter.CollectState(ctx)
+		res.FinishedAt = time.Now().UTC()
+		if rerr != nil {
+			res.Error = rerr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = "state collected"
+		res.Report = &rep
+		return res
+
+	case proto.CmdBackupNow:
+		user := fmt.Sprint(args["user"])
+		if user == "" || user == "<nil>" {
+			res.Error = "user is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		output, err = e.adapter.BackupNow(ctx, user)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Run = &proto.RunReport{
+			Kind: "backup_now", UserName: user, Status: "completed",
+			StartedAt: started, FinishedAt: res.FinishedAt,
+			Message: truncate(output, 1000),
+			Details: map[string]any{"backup_type": "full"},
+		}
+		return res
+
+	case proto.CmdEnableJob, proto.CmdDisableJob:
+		job := fmt.Sprint(args["job_name"])
+		if job == "" || job == "<nil>" {
+			res.Error = "job_name is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		output, err = e.adapter.SetJobEnabled(ctx, job, cmd.Type == proto.CmdEnableJob)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
+	case proto.CmdApplyTemplate:
+		spec, _ := args["spec"].(map[string]any)
+		if spec == nil {
+			spec = map[string]any{}
+		}
+		if _, ok := spec["job_name"]; !ok && args["job_name"] != nil {
+			spec["job_name"] = args["job_name"]
+		}
+		output, err = e.adapter.ApplyJob(ctx, spec)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
+	case proto.CmdDeleteJob:
+		job := fmt.Sprint(args["job_name"])
+		if job == "" || job == "<nil>" {
+			res.Error = "job_name is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		output, err = e.adapter.DeleteJob(ctx, job)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
+	case proto.CmdRefreshLicense:
+		output, err = e.adapter.RefreshLicense(ctx)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
+	case proto.CmdUpdate:
+		output, err = e.adapter.Update(ctx)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
+	case proto.CmdSettingsUpdate:
+		email := fmt.Sprint(args["soft_email"])
+		path := fmt.Sprint(args["backup_data_path"])
+		if path == "<nil>" {
+			path = ""
+		}
+		if err := e.adapter.UpdateSettings(ctx, email, path); err != nil {
+			res.Error = err.Error()
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = "settings updated"
+		res.FinishedAt = time.Now().UTC()
+		return res
+
+	case proto.CmdRestoreCheck:
+		user := fmt.Sprint(args["user"])
+		if user == "" || user == "<nil>" {
+			res.Error = "user is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		filename := ""
+		if v, ok := args["filename"]; ok && v != nil {
+			filename = fmt.Sprint(v)
+		}
+		check, err := e.adapter.CheckRestore(ctx, user, filename)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				res.Status = "failed"
+				res.Error = "restore_check timed out (not verified)"
+				return res
+			}
+			res.Error = err.Error()
+			return res
+		}
+		res.Output = truncate(check.Message, 4<<10)
+		status := "failed"
+		runStatus := "failed"
+		switch {
+		case check.OK:
+			status = "succeeded"
+			runStatus = "succeeded"
+		case check.Unsupported:
+			runStatus = "unsupported"
+		case check.TimedOut:
+			runStatus = "unverified"
+		}
+		res.Status = status
+		if !check.OK {
+			res.Error = check.Message
+		}
+		details := map[string]any{
+			"filename": check.Filename, "archive_listed": check.Archive,
+			"entries": check.Entries, "metadata_valid": check.MetaOK,
+			"unsupported": check.Unsupported, "timed_out": check.TimedOut,
+		}
+		res.Run = &proto.RunReport{
+			Kind: "restore_check", UserName: user, JobName: check.Filename,
+			Status: runStatus, StartedAt: started, FinishedAt: res.FinishedAt,
+			Message: truncate(check.Message, 1000), Details: details,
+		}
+		return res
+
+	case proto.CmdRestore:
+		user := fmt.Sprint(args["user"])
+		if user == "" || user == "<nil>" {
+			res.Error = "user is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		filename := ""
+		if v, ok := args["filename"]; ok && v != nil {
+			filename = fmt.Sprint(v)
+		}
+		rr, err := e.adapter.Restore(ctx, user, filename)
+		res.FinishedAt = time.Now().UTC()
+		res.Output = truncate(rr.Output, 16<<10)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				res.Status = "failed"
+				res.Error = "restore timed out (state unknown)"
+			} else {
+				res.Error = err.Error()
+			}
+			res.Run = &proto.RunReport{
+				Kind: "restore", UserName: user, JobName: rr.Filename,
+				Status: "failed", StartedAt: started, FinishedAt: res.FinishedAt,
+				Message: truncate(res.Error, 1000),
+				Details: map[string]any{"filename": rr.Filename},
+			}
+			return res
+		}
+		res.Status = "succeeded"
+		res.Run = &proto.RunReport{
+			Kind: "restore", UserName: user, JobName: rr.Filename,
+			Status: "completed", StartedAt: started, FinishedAt: res.FinishedAt,
+			Message: truncate(rr.Message, 1000),
+			Details: map[string]any{"filename": rr.Filename, "backup_type": rr.BackupType},
+		}
+		return res
+
+	default:
+		res.Error = "unsupported command type"
+		res.FinishedAt = time.Now().UTC()
+		return res
+	}
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return strings.ToValidUTF8(s[:max], "") + "\n[truncated]"
+}
+
+// isTransient reports whether an adapter error is worth retrying.
+func isTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, backuply.ErrUnsupported) || errors.Is(err, backuply.ErrNotConfigured) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") || strings.Contains(msg, "connection")
+}

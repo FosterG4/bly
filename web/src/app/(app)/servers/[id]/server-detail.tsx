@@ -1,0 +1,732 @@
+'use client';
+
+import * as React from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CircleCheck,
+  CircleX,
+  HardDrive,
+  KeyRound,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  ShieldAlert,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { api, ApiError } from '@/lib/api';
+import { fmtAgo, fmtBytes, fmtDate, fmtPct, hasRole } from '@/lib/utils';
+import { useAuth } from '@/components/auth-provider';
+import { PageHeader } from '@/components/page-header';
+import { StatusPill } from '@/components/status-pill';
+import { CommandDialog } from '@/components/command-dialog';
+import { BundleDialog, ConfirmActionDialog } from '@/components/server-actions';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { EmptyState, ErrorState, LoadingBlock, Notice } from '@/components/ui/feedback';
+import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Input, Label, Select } from '@/components/ui/input';
+import type { Command, Server } from '@/lib/types';
+
+const TABS = ['overview', 'jobs', 'runs', 'commands'] as const;
+type Tab = (typeof TABS)[number];
+
+function Pre({ text }: { text: string }) {
+  return (
+    <pre className="max-h-72 overflow-auto rounded-[8px] border border-border bg-background p-3 font-mono text-[11px] whitespace-pre-wrap break-words">
+      {text || '(no output)'}
+    </pre>
+  );
+}
+
+function EditServerDialog({
+  open,
+  onOpenChange,
+  server,
+  groups,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  server: Server;
+  groups: { id: string; name: string }[];
+}) {
+  const qc = useQueryClient();
+  const [name, setName] = React.useState(server.name);
+  const [groupId, setGroupId] = React.useState(server.group_id ?? '');
+  const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    if (open) {
+      setName(server.name);
+      setGroupId(server.group_id ?? '');
+      setError('');
+    }
+  }, [open, server]);
+  const save = useMutation({
+    mutationFn: () => api.updateServer(server.id, { name: name.trim(), group_id: groupId }),
+    onSuccess: () => {
+      toast.success('Server updated');
+      void qc.invalidateQueries({ queryKey: ['server', server.id] });
+      void qc.invalidateQueries({ queryKey: ['servers'] });
+      onOpenChange(false);
+    },
+    onError: (e) => setError(e instanceof ApiError ? e.message : 'Failed to update server'),
+  });
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent title="Edit server">
+        <div className="space-y-3">
+          {error && <Notice tone="err">{error}</Notice>}
+          <div>
+            <Label htmlFor="edit-name">Name</Label>
+            <Input id="edit-name" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="edit-group">Group</Label>
+            <Select id="edit-group" value={groupId} onChange={(e) => setGroupId(e.target.value)}>
+              <option value="">— none —</option>
+              {groups.filter((g) => g.id).map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button onClick={() => save.mutate()} disabled={save.isPending || !name.trim()}>Save</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CommandOutputDialog({
+  command,
+  onClose,
+}: {
+  command: Command | null;
+  onClose: () => void;
+}) {
+  if (!command) return null;
+  return (
+    <Dialog open={!!command} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent title={`${command.type} · ${command.status.replace(/_/g, ' ')}`} description={`${command.server_name} · requested by ${command.requested_by} · ${fmtDate(command.created_at)}`}>
+        <div className="space-y-3">
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Arguments</p>
+            <Pre text={command.args_raw} />
+          </div>
+          {command.error && (
+            <Notice tone="err">
+              <span className="font-mono break-words">{command.error}</span>
+            </Notice>
+          )}
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">
+              Output {command.exit_code !== null ? `(exit ${command.exit_code})` : ''}
+            </p>
+            <Pre text={command.output} />
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground sm:grid-cols-4">
+            <span>Created: {fmtDate(command.created_at)}</span>
+            <span>Issued: {fmtDate(command.issued_at)}</span>
+            <span>Dispatched: {fmtDate(command.dispatched_at)}</span>
+            <span>Finished: {fmtDate(command.finished_at)}</span>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CommandRow({
+  c,
+  isAdmin,
+  onView,
+  onConfirm,
+  onCancel,
+}: {
+  c: Command;
+  isAdmin: boolean;
+  onView: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <tr className="border-b border-border last:border-0">
+      <td className="px-3 py-2 tabular whitespace-nowrap text-xs">{fmtDate(c.created_at)}</td>
+      <td className="px-3 py-2 font-medium">{c.type}</td>
+      <td className="px-3 py-2 max-w-[220px] truncate font-mono text-[11px] text-muted-foreground" title={c.args_raw}>{c.args_raw}</td>
+      <td className="px-3 py-2"><StatusPill status={c.status} /></td>
+      <td className="px-3 py-2 tabular">{c.exit_code ?? '—'}</td>
+      <td className="px-3 py-2 text-right whitespace-nowrap">
+        {isAdmin && c.status === 'awaiting_confirm' && (
+          <Button size="sm" onClick={onConfirm} className="mr-1">Confirm</Button>
+        )}
+        {isAdmin && (c.status === 'awaiting_confirm' || c.status === 'pending') && (
+          <Button size="sm" variant="outline" onClick={onCancel} className="mr-1">Cancel</Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={onView}>View</Button>
+      </td>
+    </tr>
+  );
+}
+
+export function ServerDetail({ id }: { id: string }) {
+  const { me } = useAuth();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const [tab, setTab] = React.useState<Tab>('overview');
+  const [cmdDialog, setCmdDialog] = React.useState(false);
+  const [cmdDefaultType, setCmdDefaultType] = React.useState<string | undefined>(undefined);
+  const [bundleDialog, setBundleDialog] = React.useState(false);
+  const [editDialog, setEditDialog] = React.useState(false);
+  const [deleteDialog, setDeleteDialog] = React.useState(false);
+  const [selectedCommand, setSelectedCommand] = React.useState<Command | null>(null);
+  const [confirmCommand, setConfirmCommand] = React.useState<{ cmd: Command; action: 'confirm' | 'cancel' } | null>(null);
+  const [actionError, setActionError] = React.useState('');
+
+  const detail = useQuery({
+    queryKey: ['server', id],
+    queryFn: () => api.server(id),
+    enabled: !!id,
+  });
+  const groups = useQuery({ queryKey: ['groups'], queryFn: () => api.groups() });
+
+  const role = me?.user.role ?? 'viewer';
+  const isAdmin = hasRole(role, 'admin');
+  const canOperate = hasRole(role, 'operator');
+
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ['server', id] });
+    void qc.invalidateQueries({ queryKey: ['overview'] });
+    void qc.invalidateQueries({ queryKey: ['drift'] });
+  };
+
+  const confirmMut = useMutation({
+    mutationFn: async ({ cmd, action }: { cmd: Command; action: 'confirm' | 'cancel' }) => {
+      if (action === 'confirm') await api.confirmCommand(cmd.id);
+      else await api.cancelCommand(cmd.id);
+    },
+    onSuccess: (_d, v) => {
+      toast.success(v.action === 'confirm' ? 'Command confirmed and queued' : 'Command cancelled');
+      invalidate();
+      void qc.invalidateQueries({ queryKey: ['commands'] });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Action failed'),
+  });
+
+  const refreshMut = useMutation({
+    mutationFn: () => api.refreshDrift(),
+    onSuccess: () => {
+      toast.success('Drift recomputed');
+      invalidate();
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Refresh failed'),
+  });
+
+  const openCommand = (type: string) => {
+    setCmdDefaultType(type);
+    setCmdDialog(true);
+  };
+
+  if (detail.isLoading) {
+    return (
+      <>
+        <PageHeader title="Server" />
+        <LoadingBlock />
+      </>
+    );
+  }
+  if (detail.isError) {
+    const ae = detail.error instanceof ApiError ? detail.error : null;
+    return (
+      <>
+        <PageHeader title="Server" />
+        {ae?.status === 404 ? (
+          <Notice tone="err">Server not found. <Link href="/servers" className="underline">Back to servers</Link></Notice>
+        ) : (
+          <ErrorState message={detail.error instanceof Error ? detail.error.message : 'Failed to load server'} onRetry={() => void detail.refetch()} />
+        )}
+      </>
+    );
+  }
+  const d = detail.data!;
+  const s = d.server;
+  const clientGroups = (groups.data?.groups ?? []).filter((g) => g.client_id === s.client_id);
+
+  return (
+    <>
+      <div className="mb-3">
+        <Link href="/servers" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Servers
+        </Link>
+      </div>
+      <PageHeader
+        title={s.name}
+        description={`${s.client_name}${s.group_name ? ` / ${s.group_name}` : ''} · ${s.hostname || 'no hostname'} · last seen ${fmtAgo(s.last_seen_at)}`}
+        actions={
+          <>
+            {s.status === 'disabled' ? <StatusPill status="disabled" /> : s.heartbeat_healthy ? <StatusPill status="healthy" /> : <StatusPill status="offline" />}
+            {canOperate && (
+              <>
+                <Button size="sm" onClick={() => openCommand('backup_now')}>
+                  <Play className="h-3.5 w-3.5" aria-hidden /> Backup now
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => openCommand('restore_check')}>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore check
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => openCommand('collect_state')}>
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Collect state
+                </Button>
+              </>
+            )}
+            {isAdmin && (
+              <>
+                <Button size="sm" variant="outline" onClick={() => openCommand('restore')}>
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore backup
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setBundleDialog(true)}>
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden /> Issue bundle
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setEditDialog(true)}>Edit</Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    const nextDisabled = s.status !== 'disabled';
+                    try {
+                      await api.updateServer(s.id, { disabled: nextDisabled });
+                      toast.success(nextDisabled ? 'Server disabled' : 'Server enabled');
+                      invalidate();
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : 'Failed to update server');
+                    }
+                  }}
+                >
+                  {s.status === 'disabled' ? 'Enable' : 'Disable'}
+                </Button>
+                <Button size="sm" variant="destructive" onClick={() => setDeleteDialog(true)}>
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete
+                </Button>
+              </>
+            )}
+          </>
+        }
+      />
+
+      {actionError && <Notice tone="err" className="mb-3">{actionError}</Notice>}
+
+      <div className="mb-4 flex gap-1 border-b border-border" role="tablist" aria-label="Server sections">
+        {TABS.map((t) => (
+          <button
+            key={t}
+            role="tab"
+            type="button"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm capitalize transition-colors ${
+              tab === t ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {t === 'jobs' ? 'Jobs' : t === 'runs' ? 'Runs' : t === 'commands' ? `Commands (${d.commands.length})` : 'Overview'}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
+        <>
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Card className="p-4">
+              <p className="text-xs text-muted-foreground">Backuply</p>
+              <p className="tabular text-lg font-semibold">{s.backuply_version || '—'}</p>
+              <p className="text-[11px] text-muted-foreground">adapter {s.adapter_version} · {s.adapter_mode}</p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-muted-foreground">Panel</p>
+              <p className="text-lg font-semibold capitalize">{s.panel || '—'}</p>
+              <p className="text-[11px] text-muted-foreground">{s.panel_version || '—'} · {s.os || '—'}</p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-muted-foreground">License</p>
+              <p className="text-lg font-semibold">{s.license_type || '—'}</p>
+              <p className="text-[11px] text-muted-foreground">{s.license_status || '—'} · till {s.license_valid_till || '—'}</p>
+            </Card>
+            <Card className="p-4">
+              <p className="text-xs text-muted-foreground">Backup path</p>
+              <p className="truncate font-mono text-sm">{s.backup_data_path || '—'}</p>
+              <p className="truncate text-[11px] text-muted-foreground">caps: {s.capabilities.join(', ') || '—'}</p>
+            </Card>
+          </div>
+
+          <div className="mb-4 grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Disk usage</CardTitle>
+                <HardDrive className="h-4 w-4 text-muted-foreground" aria-hidden />
+              </CardHeader>
+              <CardContent>
+                {s.disk.length === 0 ? (
+                  <EmptyState title="No disk telemetry yet" />
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <th className="py-2 pr-2 font-medium">Path</th>
+                        <th className="py-2 pr-2 font-medium">Total</th>
+                        <th className="py-2 pr-2 font-medium">Used</th>
+                        <th className="py-2 pr-2 font-medium">Free</th>
+                        <th className="py-2 font-medium">Free %</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.disk.map((disk) => (
+                        <tr key={disk.path} className="border-b border-border last:border-0">
+                          <td className="py-2 pr-2 font-mono text-xs">{disk.path}</td>
+                          <td className="py-2 pr-2 tabular">{fmtBytes(disk.total_bytes)}</td>
+                          <td className="py-2 pr-2 tabular">{fmtBytes(disk.used_bytes)}</td>
+                          <td className="py-2 pr-2 tabular">{fmtBytes(disk.free_bytes)}</td>
+                          <td className="py-2 tabular">{fmtPct(disk.free_bytes, disk.total_bytes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Restic integrity</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {s.restic ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      {s.restic.ok ? <CircleCheck className="h-4 w-4 text-primary" aria-hidden /> : <CircleX className="h-4 w-4 text-danger" aria-hidden />}
+                      <Badge tone={s.restic.ok ? 'ok' : 'bad'}>{s.restic.ok ? 'ok' : 'failed'}</Badge>
+                      <span className="tabular text-xs text-muted-foreground">{s.restic.snapshots} snapshots · last check {fmtAgo(s.restic.last_check_at)}</span>
+                    </div>
+                    {s.restic.message && <Pre text={s.restic.message} />}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Restic integrity checks are not configured on this agent.</p>
+                )}
+                <div>
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">Task database</p>
+                  <Pre text={s.task_db_raw || '(no data)'} />
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="mb-4 grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Desired jobs &amp; drift</CardTitle>
+                <Badge tone={d.drift.length ? 'warn' : 'ok'}>{d.drift.length} drift</Badge>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {d.desired.length === 0 ? (
+                  <EmptyState title="No template assigned" description="Assign a template on the Jobs page." />
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <th className="py-2 pr-2 font-medium">Template</th>
+                        <th className="py-2 pr-2 font-medium">Job name</th>
+                        <th className="py-2 font-medium">Schedule</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.desired.map((x) => (
+                        <tr key={x.AssignmentID} className="border-b border-border last:border-0">
+                          <td className="py-2 pr-2 font-medium">{x.TemplateName}</td>
+                          <td className="py-2 pr-2 font-mono text-xs">{String(x.Spec.job_name ?? x.TemplateName)}</td>
+                          <td className="py-2 font-mono text-xs text-muted-foreground">{String(x.Spec.cron ?? x.Spec.schedule ?? '—')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {d.drift.length > 0 && (
+                  <div className="space-y-1.5">
+                    {d.drift.map((x) => (
+                      <div key={`${x.job_name}-${x.kind}`} className="flex items-start gap-2 rounded-[8px] border border-border p-2 text-xs">
+                        <Badge tone={x.kind === 'missing' || x.kind === 'disabled' ? 'bad' : 'warn'}>{x.kind}</Badge>
+                        <div className="min-w-0">
+                          <p className="font-medium">{x.job_name}</p>
+                          <p className="break-words font-mono text-[11px] text-muted-foreground">{JSON.stringify(x.detail)}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {isAdmin && (
+                  <div className="flex gap-2 pt-1">
+                    <Button size="sm" variant="outline" onClick={() => setCmdDialog(true)}>
+                      <Terminal className="h-3.5 w-3.5" aria-hidden /> Queue command
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => refreshMut.mutate()} disabled={refreshMut.isPending}>
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Recompute drift
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle>Errors &amp; warnings</CardTitle>
+                <span className="tabular text-xs text-muted-foreground">{s.errors.length} error line(s)</span>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {s.errors.length === 0 ? (
+                  <EmptyState title="No error log lines captured" />
+                ) : (
+                  <ul className="max-h-56 space-y-1 overflow-auto text-xs">
+                    {s.errors.map((e, i) => (
+                      <li key={i} className="rounded-[8px] border border-border p-2">
+                        <span className="font-mono text-[11px] text-muted-foreground">{e.source}</span>
+                        <p className="break-words font-mono text-[11px]">{e.line}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {s.warnings.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs font-medium text-muted-foreground">Agent warnings</p>
+                    <ul className="list-inside list-disc space-y-0.5 text-xs text-warning">
+                      {s.warnings.map((w, i) => (
+                        <li key={i} className="break-words">{w}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+
+      {tab === 'jobs' && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Observed jobs</CardTitle>
+              <CardDescription>Jobs reported by the agent (Backuply CLI API or read-only SQLite)</CardDescription>
+            </div>
+            {isAdmin && (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => openCommand('enable_job')}>Enable</Button>
+                <Button size="sm" variant="outline" onClick={() => openCommand('disable_job')}>Disable</Button>
+                <Button size="sm" variant="destructive" onClick={() => openCommand('delete_job')}>
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete job
+                </Button>
+              </div>
+            )}
+          </CardHeader>
+          <CardContent className="p-0">
+            {s.jobs.length === 0 ? (
+              <EmptyState title="No jobs reported" description="The agent reads jobs from `backuply --api act=backup` or read-only SQLite when configured." />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-4 py-2 font-medium">Name</th>
+                      <th className="px-3 py-2 font-medium">Enabled</th>
+                      <th className="px-3 py-2 font-medium">Source</th>
+                      <th className="px-3 py-2 font-medium">Schedule</th>
+                      <th className="px-3 py-2 font-medium">Method</th>
+                      <th className="px-3 py-2 font-medium">Type</th>
+                      <th className="px-3 py-2 font-medium">Retries</th>
+                      <th className="px-3 py-2 font-medium">Excludes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.jobs.map((j) => {
+                      const spec = (j.spec ?? {}) as Record<string, unknown>;
+                      return (
+                        <tr key={j.key ?? j.name} className="border-b border-border last:border-0">
+                          <td className="px-4 py-2 font-medium">{j.name}</td>
+                          <td className="px-3 py-2">
+                            <Badge tone={j.enabled ? 'ok' : 'bad'}>{j.enabled ? 'enabled' : 'disabled'}</Badge>
+                          </td>
+                          <td className="px-3 py-2 text-muted-foreground">{j.source ?? '—'}</td>
+                          <td className="px-3 py-2 font-mono text-xs">{String(spec.cron ?? '—')}</td>
+                          <td className="px-3 py-2">{String(spec.backup_method ?? '—')}</td>
+                          <td className="px-3 py-2">{String(spec.type ?? spec.backup_type ?? '—')}</td>
+                          <td className="px-3 py-2 tabular">{String(spec.retry_limit ?? spec.max_retries ?? '0')}</td>
+                          <td className="px-3 py-2 max-w-[220px] truncate font-mono text-[11px]" title={String(spec.exclude_files ?? '')}>
+                            {String(spec.exclude_files ?? spec.exclude_paths ?? '—')}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === 'runs' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Runs on this server</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {d.runs.length === 0 ? (
+              <EmptyState title="No runs recorded yet" />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-4 py-2 font-medium">Started</th>
+                      <th className="px-3 py-2 font-medium">Kind</th>
+                      <th className="px-3 py-2 font-medium">User</th>
+                      <th className="px-3 py-2 font-medium">Job</th>
+                      <th className="px-3 py-2 font-medium">Status</th>
+                      <th className="px-3 py-2 font-medium">Size</th>
+                      <th className="px-3 py-2 font-medium">Message</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.runs.map((r) => (
+                      <tr key={r.id} className="border-b border-border last:border-0">
+                        <td className="px-4 py-2 tabular whitespace-nowrap text-xs">{fmtDate(r.started_at)}</td>
+                        <td className="px-3 py-2">{r.kind}</td>
+                        <td className="px-3 py-2">{r.user_name || '—'}</td>
+                        <td className="px-3 py-2">{r.job_name || '—'}</td>
+                        <td className="px-3 py-2"><StatusPill status={r.status} /></td>
+                        <td className="px-3 py-2 tabular">{r.size || '—'}</td>
+                        <td className="px-3 py-2 max-w-[320px] truncate font-mono text-[11px] text-muted-foreground" title={r.message}>{r.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === 'commands' && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Commands</CardTitle>
+              <CardDescription>Destructive commands (update, apply_template, delete_job) stay awaiting confirm until you press Confirm.</CardDescription>
+            </div>
+            {isAdmin && (
+              <Button size="sm" onClick={() => { setCmdDefaultType('collect_state'); setCmdDialog(true); }}>
+                <Terminal className="h-3.5 w-3.5" aria-hidden /> Queue command
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="p-0">
+            {d.commands.length === 0 ? (
+              <EmptyState title="No commands queued yet" />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">Created</th>
+                      <th className="px-3 py-2 font-medium">Type</th>
+                      <th className="px-3 py-2 font-medium">Args</th>
+                      <th className="px-3 py-2 font-medium">Status</th>
+                      <th className="px-3 py-2 font-medium">Exit</th>
+                      <th className="px-3 py-2 font-medium" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.commands.map((c) => (
+                      <CommandRow
+                        key={c.id}
+                        c={c}
+                        isAdmin={isAdmin}
+                        onView={() => setSelectedCommand(c)}
+                        onConfirm={() => setConfirmCommand({ cmd: c, action: 'confirm' })}
+                        onCancel={() => setConfirmCommand({ cmd: c, action: 'cancel' })}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="mt-4 rounded-[10px] border border-border bg-surface p-4 text-xs text-muted-foreground">
+        <div className="mb-2 flex items-center gap-2 font-medium text-foreground"><Settings className="h-4 w-4" aria-hidden /> More actions</div>
+        <div className="flex flex-wrap gap-2">
+          {isAdmin && (
+            <>
+              <Button size="sm" variant="outline" onClick={() => openCommand('refresh_license')}><ShieldAlert className="h-3.5 w-3.5" aria-hidden /> Refresh license</Button>
+              <Button size="sm" variant="outline" onClick={() => openCommand('settings_update')}><Settings className="h-3.5 w-3.5" aria-hidden /> Update settings</Button>
+              <Button size="sm" variant="destructive" onClick={() => openCommand('update')}><AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Update Backuply</Button>
+            </>
+          )}
+          {!isAdmin && <span>Only admins can run maintenance commands.</span>}
+        </div>
+      </div>
+
+      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} />
+      <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
+      <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
+      <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />
+      <ConfirmActionDialog
+        open={!!confirmCommand}
+        onOpenChange={(v) => !v && setConfirmCommand(null)}
+        title={confirmCommand?.action === 'confirm' ? 'Confirm command' : 'Cancel command'}
+        description={
+          confirmCommand ? (
+            <>
+              {confirmCommand.action === 'confirm' ? 'Confirm' : 'Cancel'}{' '}
+              <strong className="text-foreground">{confirmCommand.cmd.type}</strong> on <strong className="text-foreground">{s.name}</strong>
+              {confirmCommand.action === 'confirm' && confirmCommand.cmd.destructive && (
+                <p className="mt-1 text-danger">This is a destructive command and will be signed and dispatched on the agent&apos;s next sync.</p>
+              )}
+              <pre className="mt-2 rounded bg-background p-2 font-mono text-[11px]">{confirmCommand.cmd.args_raw}</pre>
+            </>
+          ) : (
+            ''
+          )
+        }
+        confirmLabel={confirmCommand?.action === 'confirm' ? 'Confirm' : 'Cancel command'}
+        danger={confirmCommand?.action !== 'confirm'}
+        onConfirm={() => {
+          if (confirmCommand) confirmMut.mutate(confirmCommand);
+        }}
+      />
+      <ConfirmActionDialog
+        open={deleteDialog}
+        onOpenChange={setDeleteDialog}
+        title={`Delete server ${s.name}`}
+        description="This removes the server registration, its runs, commands, drift and agent credential from the hub. The agent on the host must be removed separately."
+        confirmLabel="Delete server"
+        requireText={s.name}
+        onConfirm={async () => {
+          try {
+            await api.deleteServer(s.id);
+            toast.success('Server deleted');
+            void qc.invalidateQueries({ queryKey: ['servers'] });
+            router.push('/servers');
+          } catch (e) {
+            setActionError(e instanceof Error ? e.message : 'Delete failed');
+            throw e;
+          }
+        }}
+      />
+    </>
+  );
+}

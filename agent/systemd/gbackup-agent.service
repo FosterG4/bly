@@ -1,0 +1,21 @@
+[Unit]
+Description=GBackup Backuply agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/gbackup-agent --config /etc/gbackup/agent.json
+EnvironmentFile=-/etc/gbackup/agent.env
+Restart=always
+RestartSec=10
+User=root
+# The agent needs root (or a dedicated Backuply-capable sudoer) to invoke the
+# backuply CLI. Harden filesystem access as much as Backuply permits.
+NoNewPrivileges=false
+# No ProtectSystem/ProtectHome: backuply runs as a child of this service and
+# must write to /usr/local/backuply (update), /etc (cron) and /home (backups).
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
