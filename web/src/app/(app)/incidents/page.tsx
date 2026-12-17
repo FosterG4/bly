@@ -64,6 +64,7 @@ export default function IncidentsPage() {
                     <th className="px-3 py-2 font-medium">Reason</th>
                     <th className="px-3 py-2 font-medium">Started</th>
                     <th className="px-3 py-2 font-medium">Duration</th>
+                    <th className="px-3 py-2 font-medium">Notes</th>
                     <th className="px-3 py-2 font-medium">Actions</th>
                   </tr>
                 </thead>
@@ -77,6 +78,7 @@ export default function IncidentsPage() {
                       <td className="px-3 py-2 text-[12px]">{i.reason}</td>
                       <td className="px-3 py-2 whitespace-nowrap text-[12px]" title={fmtDate(i.started_at)}>{fmtAgo(i.started_at)}</td>
                       <td className="px-3 py-2 tabular text-[12px]">{i.duration_sec !== undefined ? `${i.duration_sec}s` : '—'}</td>
+                      <td className="px-3 py-2 max-w-[180px] truncate text-[12px] text-muted-foreground" title={i.notes || ''}>{i.notes || '—'}</td>
                       <td className="px-3 py-2">
                         {isAdmin && !i.ended_at && i.state === 'open' ? (
                           <Button size="sm" variant="outline" disabled={ack.isPending} onClick={() => ack.mutate(i.id)}>Acknowledge</Button>

@@ -22,7 +22,10 @@ export default function OverviewPage() {
   const stats14 = useQuery({ queryKey: ['stats-runs', 14], queryFn: () => api.statsRuns(14) });
   const sortedAlerts = React.useMemo(() => {
     const list = overview.data?.alerts ?? [];
-    return [...list].sort((a, b) => (a.level === 'error' ? -1 : 1) - (b.level === 'error' ? -1 : 1));
+    // Open incidents first, worst (error) before warnings; other alerts after.
+    const rank = (a: { kind: string; level: string }) =>
+      (a.kind.startsWith('incident:') ? 0 : 10) + (a.level === 'error' ? 0 : 1);
+    return [...list].sort((a, b) => rank(a) - rank(b));
   }, [overview.data?.alerts]);
 
   if (overview.isLoading) {
@@ -113,6 +116,9 @@ export default function OverviewPage() {
           <CardHeader>
             <CardTitle>Needs action</CardTitle>
             <Badge tone={alerts.length ? 'warn' : 'ok'}>{alerts.length} alert{alerts.length === 1 ? '' : 's'}</Badge>
+            <Link href="/incidents" className="ml-auto font-mono text-[10.5px] uppercase tracking-[0.08em] text-primary hover:underline">
+              Incidents
+            </Link>
           </CardHeader>
           <CardContent className="max-h-[268px] overflow-auto">
             {alerts.length === 0 ? (

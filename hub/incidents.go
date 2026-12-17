@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -732,3 +733,37 @@ func (h *Hub) apiPutServiceWatch(w http.ResponseWriter, r *http.Request) {
 }
 
 var errIncidentNotFound = errors.New("incident not found")
+
+// apiIncidentNotes stores operator notes on an incident.
+func (h *Hub) apiIncidentNotes(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	if u == nil || !roleCanAdmin(u.Role) {
+		writeAPIError(w, errForbidden("admin role required"))
+		return
+	}
+	ctx := r.Context()
+	id := r.PathValue("id")
+	var body struct {
+		Notes string `json:"notes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+		writeAPIError(w, errBadRequest("validation", "invalid JSON body"))
+		return
+	}
+	notes := strings.TrimSpace(body.Notes)
+	if len(notes) > 2000 || strings.ContainsRune(notes, 0) {
+		writeAPIError(w, errBadRequest("validation", "notes must be text up to 2000 characters"))
+		return
+	}
+	tag, err := h.store.pool.Exec(ctx, `UPDATE incidents SET notes=$2, updated_at=now() WHERE id=$1`, id, notes)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeAPIError(w, apiNotFound("incident not found"))
+		return
+	}
+	h.svcAudit(ctx, u, "incident_note", "incident", id, map[string]any{"notes": notes})
+	writeAPIJSON(w, 200, map[string]any{"ok": true})
+}

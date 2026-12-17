@@ -123,6 +123,8 @@ export const api = {
     request<{ ok: boolean; services: string[] }>(`/servers/${id}/services/watch`, { method: 'PUT', body: JSON.stringify({ services }) }),
   incidents: (f: { state?: string; server_id?: string } = {}) => request<{ incidents: Incident[] }>(`/incidents${qs(f)}`),
   ackIncident: (id: string) => request<{ ok: boolean }>(`/incidents/${id}/ack`, { method: 'POST', body: '{}' }),
+  incidentNote: (id: string, notes: string) =>
+    request<{ ok: boolean }>(`/incidents/${id}/notes`, { method: 'POST', body: JSON.stringify({ notes }) }),
   updateAlertSettings: (id: string, body: { settings: Record<string, unknown>; muted_until?: string | null }) =>
     request<AlertSettingsResponse>(`/servers/${id}/alert-settings`, { method: 'PUT', body: JSON.stringify(body) }),
   server: (id: string) => request<ServerDetailResponse>(`/servers/${id}`),
