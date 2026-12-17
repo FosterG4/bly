@@ -5,12 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/gbackup/gbackup/adapter/backuply"
 	"github.com/gbackup/gbackup/proto"
 )
+
+// restartableServices is the allowlist for restart_service on the agent.
+var restartableServices = map[string]bool{
+	"httpd": true, "apache2": true, "nginx": true, "lsws": true,
+	"mysqld": true, "mariadb": true, "postgresql": true,
+	"dovecot": true, "exim": true, "postfix": true,
+	"crond": true, "cron": true, "named": true, "pure-ftpd": true, "proftpd": true,
+}
 
 // Executor runs verified commands through the Backuply adapter.
 type Executor struct {
@@ -68,6 +77,30 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 			StartedAt: started, FinishedAt: res.FinishedAt,
 			Message: truncate(output, 1000),
 			Details: map[string]any{"backup_type": "full"},
+		}
+		return res
+
+	case proto.CmdRestartService:
+		svc := fmt.Sprint(args["service"])
+		if !restartableServices[svc] {
+			res.Error = "service is not on the restart allowlist"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		rctx, rcancel := context.WithTimeout(ctx, 60*time.Second)
+		cmdOut, rerr := exec.CommandContext(rctx, "systemctl", "restart", svc).CombinedOutput()
+		rcancel()
+		res.Output = truncate("systemctl restart "+svc+"\n"+string(cmdOut), 8<<10)
+		res.FinishedAt = time.Now().UTC()
+		if rerr != nil {
+			res.Error = "systemctl restart " + svc + ": " + rerr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Run = &proto.RunReport{
+			Kind: "restart_service", JobName: svc, Status: "completed",
+			StartedAt: started, FinishedAt: res.FinishedAt,
+			Message: truncate(string(cmdOut), 500),
 		}
 		return res
 

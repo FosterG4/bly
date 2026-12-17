@@ -21,6 +21,7 @@ const (
 	CmdDeleteJob      = "delete_job"
 	CmdRunJob         = "run_job"
 	CmdSaveJob        = "save_job"
+	CmdRestartService = "restart_service"
 	CmdRefreshLicense = "refresh_license"
 	CmdUpdate         = "update"
 	CmdSettingsUpdate = "settings_update"
@@ -37,6 +38,7 @@ var allowedCommandTypes = map[string]bool{
 	CmdDeleteJob:      true,
 	CmdRunJob:         true,
 	CmdSaveJob:        true,
+	CmdRestartService: true,
 	CmdRefreshLicense: true,
 	CmdUpdate:         true,
 	CmdSettingsUpdate: true,
@@ -55,6 +57,7 @@ func AllowedCommandTypes() []string {
 		CmdDeleteJob,
 		CmdRunJob,
 		CmdSaveJob,
+		CmdRestartService,
 		CmdRefreshLicense,
 		CmdUpdate,
 		CmdSettingsUpdate,
@@ -71,7 +74,7 @@ func IsAllowedCommandType(typ string) bool {
 
 // DestructiveCommandTypes require an explicit two-step confirmation in the hub UI.
 func IsDestructiveCommandType(typ string) bool {
-	return typ == CmdUpdate || typ == CmdApplyTemplate || typ == CmdDeleteJob || typ == CmdRestore
+	return typ == CmdUpdate || typ == CmdApplyTemplate || typ == CmdDeleteJob || typ == CmdRestore || typ == CmdRestartService
 }
 
 type License struct {

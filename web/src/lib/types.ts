@@ -278,6 +278,7 @@ export interface CommandInput {
   backup_data_path?: string;
   filename?: string;
   spec?: Record<string, unknown>;
+  service?: string;
 }
 
 export interface Run {
@@ -497,6 +498,9 @@ export interface ServiceState {
   group?: string;
   active: boolean;
   status: string;
+  sub_state?: string;
+  restarts?: number;
+  active_since?: string;
 }
 
 export interface MetricSample {
@@ -555,4 +559,40 @@ export interface AlertSettingsResponse {
   effective: MonitorRules;
   muted_until?: string | null;
   muted: boolean;
+}
+
+export interface Incident {
+  id: string;
+  server_id: string;
+  server?: string;
+  kind: string;
+  service?: string;
+  severity: string;
+  state: string;
+  reason: string;
+  started_at: string;
+  ended_at?: string;
+  acknowledged_at?: string;
+  acknowledged_by?: string;
+  notes?: string;
+  actions?: Record<string, unknown>[];
+  log_tail?: string;
+  duration_sec?: number;
+}
+
+export interface WatchedService {
+  service: string;
+  auto_restart: boolean;
+  state: string;
+  restarts: number;
+  last_status?: string;
+  last_checked_at?: string;
+  active_since?: string;
+  active_for_sec?: number;
+}
+
+export interface ServerServicesResponse {
+  detected: ServiceState[];
+  watched: WatchedService[];
+  watch_initialized: boolean;
 }

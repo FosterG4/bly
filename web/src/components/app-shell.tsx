@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Building2,
   ChevronDown,
+  AlertTriangle,
   ClipboardList,
   Command as CommandIcon,
   FileText,
@@ -34,6 +35,7 @@ const NAV_SECTIONS = [
     items: [
       { href: '/', label: 'Overview', icon: LayoutDashboard },
       { href: '/servers', label: 'Servers', icon: Server },
+      { href: '/incidents', label: 'Incidents', icon: AlertTriangle },
       { href: '/jobs', label: 'Jobs', icon: ClipboardList },
       { href: '/runs', label: 'Runs', icon: PlayCircle },
     ],
@@ -64,6 +66,7 @@ function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void 
     const pages = [
       { href: '/', label: 'Overview' },
       { href: '/servers', label: 'Servers' },
+      { href: '/incidents', label: 'Incidents' },
       { href: '/jobs', label: 'Jobs & templates' },
       { href: '/runs', label: 'Runs' },
       { href: '/commands', label: 'Commands' },

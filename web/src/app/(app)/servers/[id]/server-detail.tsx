@@ -39,7 +39,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { ActualJob, BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'monitoring', 'users', 'backups', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
+const TABS = ['overview', 'monitoring', 'services', 'users', 'backups', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
 
 // Human labels for the Backuply settings reported by the agent (act=settings /
 // act=email). Keys are the Backuply field names; secrets are never collected.
@@ -190,6 +190,170 @@ function BackupsTab({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+const RESTARTABLE = new Set(['httpd', 'apache2', 'nginx', 'lsws', 'mysqld', 'mariadb', 'postgresql', 'dovecot', 'exim', 'postfix', 'crond', 'cron', 'named', 'pure-ftpd', 'proftpd']);
+
+function fmtUptime(sec?: number): string {
+  if (sec === undefined) return '—';
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+  return `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h`;
+}
+
+function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['services', server.id], queryFn: () => api.serverServices(server.id), refetchInterval: 10000 });
+  const inc = useQuery({ queryKey: ['incidents', 'open', server.id], queryFn: () => api.incidents({ state: 'open', server_id: server.id }), refetchInterval: 10000 });
+  const [restartSvc, setRestartSvc] = React.useState<string | null>(null);
+  const [actionErr, setActionErr] = React.useState('');
+  const watchMut = useMutation({
+    mutationFn: (list: string[]) => api.setServiceWatch(server.id, list),
+    onSuccess: () => {
+      setActionErr('');
+      void qc.invalidateQueries({ queryKey: ['services', server.id] });
+    },
+    onError: (e) => setActionErr(e instanceof ApiError ? e.message : 'Could not update the watch list'),
+  });
+  const restartMut = useMutation({
+    mutationFn: async (svc: string) => {
+      const res = await api.createCommand(server.id, { type: 'restart_service', service: svc });
+      if (res.command.status === 'awaiting_confirm') await api.confirmCommand(res.command.id);
+      return svc;
+    },
+    onSuccess: (svc) => {
+      setActionErr('');
+      setRestartSvc(null);
+      toast.success(`Restart queued for ${svc} — follow it on the Commands tab and Audit log.`);
+      void qc.invalidateQueries({ queryKey: ['commands'] });
+      void qc.invalidateQueries({ queryKey: ['server', server.id] });
+      void qc.invalidateQueries({ queryKey: ['services', server.id] });
+    },
+    onError: (e) => setActionErr(e instanceof ApiError ? e.message : 'Restart failed'),
+  });
+  const data = q.data;
+  const watchedSet = new Set((data?.watched ?? []).map((w) => w.service));
+  const watchedBy = new Map((data?.watched ?? []).map((w) => [w.service, w]));
+  const toggleWatch = (svc: string) => {
+    const cur = (data?.watched ?? []).map((w) => w.service);
+    const next = cur.includes(svc) ? cur.filter((x) => x !== svc) : [...cur, svc];
+    watchMut.mutate(next);
+  };
+  if (q.isLoading) return <LoadingBlock />;
+  if (q.isError) return <ErrorState message={q.error instanceof Error ? q.error.message : 'Failed to load services'} onRetry={() => void q.refetch()} />;
+  if (!data || data.detected.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-4">
+          <EmptyState
+            title={server.last_seen_at ? 'No installed services detected' : 'Waiting for the agent'}
+            description={server.last_seen_at ? 'systemctl returned no known service units on this server.' : 'Services appear after the next sample from the agent (within ~30 s).'}
+          />
+        </CardContent>
+      </Card>
+    );
+  }
+  const openIncs = inc.data?.incidents ?? [];
+  return (
+    <div className="space-y-4">
+      {actionErr && <Notice tone="err">{actionErr}</Notice>}
+      {openIncs.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Open incidents</CardTitle>
+            <CardDescription>Opened after 2 failed checks and resolved after 2 good checks.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {openIncs.map((i) => (
+              <div key={i.id} className="flex flex-wrap items-center gap-2 rounded-[8px] border border-border px-3 py-2 text-sm">
+                <Badge tone={i.severity === 'error' ? 'bad' : 'warn'}>{i.severity}</Badge>
+                <span className="font-mono text-[12px]">{i.kind}{i.service ? `:${i.service}` : ''}</span>
+                <span className="text-muted-foreground">{i.reason}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{fmtAgo(i.started_at)}</span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Services</CardTitle>
+            <CardDescription>
+              Installed services detected by the agent (systemctl show). Watched services open incidents when stopped (2 failed checks, 1 min). Restart is admin-only, allowlisted and audited; auto-restart is off.
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <th className="px-4 py-2 font-medium">Service</th>
+                  <th className="px-3 py-2 font-medium">State</th>
+                  <th className="px-3 py-2 font-medium">Uptime</th>
+                  <th className="px-3 py-2 font-medium">Restarts</th>
+                  <th className="px-3 py-2 font-medium">Last status</th>
+                  <th className="px-3 py-2 font-medium">Watch</th>
+                  <th className="px-3 py-2 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.detected.map((d) => {
+                  const w = watchedBy.get(d.name);
+                  const watched = watchedSet.has(d.name);
+                  return (
+                    <tr key={d.name} className="border-b border-border last:border-0">
+                      <td className="px-4 py-2">
+                        <span className="font-medium">{d.name}</span>
+                        {d.group && <span className="ml-1 text-[11px] text-muted-foreground">{d.group}</span>}
+                      </td>
+                      <td className="px-3 py-2">
+                        <Badge tone={d.active ? 'ok' : 'bad'}>{d.status}{d.sub_state ? ` · ${d.sub_state}` : ''}</Badge>
+                      </td>
+                      <td className="px-3 py-2 tabular">{fmtUptime(w?.active_for_sec)}</td>
+                      <td className="px-3 py-2 tabular">{d.restarts ?? 0}</td>
+                      <td className="px-3 py-2 text-[12px] text-muted-foreground">{w?.last_status || '—'}</td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Watch ${d.name}`}
+                          checked={watched}
+                          disabled={!canAdmin || watchMut.isPending}
+                          onChange={() => toggleWatch(d.name)}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        {canAdmin && RESTARTABLE.has(d.name) ? (
+                          <Button size="sm" variant="outline" disabled={!server.last_seen_at || restartMut.isPending} onClick={() => setRestartSvc(d.name)}>
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restart
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">{RESTARTABLE.has(d.name) ? 'admin only' : 'read-only'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+      {restartSvc && (
+        <ConfirmActionDialog
+          open={!!restartSvc}
+          onOpenChange={(v) => { if (!v) setRestartSvc(null); }}
+          title={`Restart ${restartSvc}`}
+          description={`This runs systemctl restart ${restartSvc} on ${server.name} as root through the signed command channel. The action is audited.`}
+          confirmLabel="Restart service"
+          requireText={restartSvc}
+          onConfirm={() => { restartMut.mutate(restartSvc); }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -754,6 +918,8 @@ export function ServerDetail({ id }: { id: string }) {
           >
             {t === 'monitoring'
                 ? 'Monitoring'
+            : t === 'services'
+                ? 'Services'
             : t === 'users'
                 ? `Users (${s.accounts.length})`
             : t === 'backups'
@@ -1000,6 +1166,8 @@ export function ServerDetail({ id }: { id: string }) {
       )}
 
       {tab === 'monitoring' && <MonitoringTab server={s} />}
+
+      {tab === 'services' && <ServicesTab server={s} canAdmin={isAdmin} />}
 
       {tab === 'users' && <UsersTab server={s} canWrite={canOperate} onViewBackups={() => setTab('inventory')} />}
 

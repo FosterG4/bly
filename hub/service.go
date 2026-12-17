@@ -745,6 +745,16 @@ type CommandInput struct {
 	BackupDataPath string         `json:"backup_data_path,omitempty"`
 	Filename       string         `json:"filename,omitempty"`
 	Spec           map[string]any `json:"spec,omitempty"`
+	Service        string         `json:"service,omitempty"`
+}
+
+// restartableServices is the allowlist for restart_service (hub side). The
+// agent enforces the same list. No free shell: only these unit names.
+var restartableServices = map[string]bool{
+	"httpd": true, "apache2": true, "nginx": true, "lsws": true,
+	"mysqld": true, "mariadb": true, "postgresql": true,
+	"dovecot": true, "exim": true, "postfix": true,
+	"crond": true, "cron": true, "named": true, "pure-ftpd": true, "proftpd": true,
 }
 
 // svcCreateCommand validates a command request, enforces the role whitelist
@@ -797,6 +807,12 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 		args["template_name"] = t.Name
 		args["job_name"] = jobNameOfSpec(t.Spec, t.Name)
 		args["spec"] = t.Spec
+	case proto.CmdRestartService:
+		svc := strings.TrimSpace(in.Service)
+		if !restartableServices[svc] {
+			return Command{}, errBadRequest("validation", "service is not on the restart allowlist")
+		}
+		args["service"] = svc
 	case proto.CmdSaveJob:
 		clean, err := sanitizeJobSpec(in.Spec)
 		if err != nil {
