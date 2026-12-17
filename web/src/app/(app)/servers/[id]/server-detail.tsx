@@ -67,6 +67,10 @@ const SETTING_ROWS: [string, string, 'text' | 'flag'][] = [
 ];
 type Tab = (typeof TABS)[number];
 
+function taskWhen(v: string): string {
+  return /^\d{4}-\d{2}-\d{2}T/.test(v) ? fmtDate(v) : v;
+}
+
 function Pre({ text }: { text: string }) {
   return (
     <pre className="max-h-72 overflow-auto rounded-[8px] border border-border bg-background p-3 font-mono text-[11px] whitespace-pre-wrap break-words">
@@ -901,8 +905,8 @@ export function ServerDetail({ id }: { id: string }) {
                             <Badge tone={failed ? 'bad' : running ? 'info' : 'ok'}>{t.status_txt || t.status || 'unknown'}</Badge>
                           </td>
                           <td className="px-3 py-2 tabular">{t.progress ? `${t.progress}%` : '—'}</td>
-                          <td className="px-3 py-2 whitespace-nowrap text-[12px]">{t.started ? fmtDate(t.started) : '—'}</td>
-                          <td className="px-3 py-2 whitespace-nowrap text-[12px]">{t.ended ? fmtDate(t.ended) : '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-[12px]">{t.started ? taskWhen(t.started) : '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-[12px]">{t.ended ? taskWhen(t.ended) : '—'}</td>
                           <td className="px-3 py-2">
                             {t.logs ? (
                               <details className="max-w-[320px]">

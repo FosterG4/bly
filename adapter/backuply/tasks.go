@@ -118,16 +118,40 @@ func taskStr(v any, max int) string {
 }
 
 // taskTime turns unix-second timestamps (number or numeric string) into
-// RFC3339 UTC; other non-empty values are kept as short strings.
+// RFC3339 UTC. Other values are Backuply display strings that can contain HTML
+// markup (e.g. "<b> Today </b> at 2:20 am"); tags are stripped so only text
+// reaches the hub and UI.
 func taskTime(v any) string {
-	s := taskStr(v, 64)
+	s := taskStr(v, 120)
 	if s == "" || s == "0" {
 		return ""
 	}
 	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 1_000_000_000 {
 		return time.Unix(n, 0).UTC().Format(time.RFC3339)
 	}
+	s = stripHTMLTags(s)
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 64 {
+		s = s[:64]
+	}
 	return s
+}
+
+// stripHTMLTags removes <...> segments from an untrusted display string.
+func stripHTMLTags(s string) string {
+	var b strings.Builder
+	inTag := false
+	for _, r := range s {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func taskLogs(v any) string {

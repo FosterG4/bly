@@ -11,7 +11,7 @@ func TestParseTasksJSONDict(t *testing.T) {
 		`"action_txt":"Creating Backup","status_txt":"Completed","status":100,"progress":100,` +
 		`"started":1797516319,"ended":1797516329,"created":1797516300,"logs":"line1\nline2"},` +
 		`"102":{"action":"restore_alice","status_txt":"Running","progress":50,"started":"1797516330","logs":""},` +
-		`"99":{"actid":"99","action":"purge","status_txt":"Failed","progress":0,"started":"bad time","logs":"x\u0001y"}}}`
+		`"99":{"actid":"99","action":"purge","status_txt":"Failed","progress":0,"started":"<b> Today </b> at 2:20 am","logs":"x\u0001y"}}}`
 	tasks, total := ParseTasksJSON([]byte(raw), 50)
 	if total != 1319 {
 		t.Fatalf("total = %d, want 1319", total)
@@ -32,7 +32,7 @@ func TestParseTasksJSONDict(t *testing.T) {
 	if tasks[1].Logs != "line1\nline2" || tasks[1].ActionTxt != "Creating Backup" || tasks[1].StatusTxt != "Completed" {
 		t.Fatalf("task 101 = %+v", tasks[1])
 	}
-	if tasks[2].Started != "bad time" || strings.Contains(tasks[2].Logs, "\u0001") {
+	if tasks[2].Started != "Today at 2:20 am" || strings.Contains(tasks[2].Logs, "\u0001") {
 		t.Fatalf("task 99 = %+v", tasks[2])
 	}
 
