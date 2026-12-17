@@ -12,7 +12,7 @@ import (
 
 func scanServer(row pgx.Row) (*Server, error) {
 	var s Server
-	var inventory, disk, jobs, restic, errs, warnings, accounts, destinations, restorePoints []byte
+	var inventory, disk, jobs, restic, errs, warnings, accounts, destinations, restorePoints, tags []byte
 	err := row.Scan(
 		&s.ID, &s.ClientID, &s.ClientName, &s.GroupID, &s.GroupName,
 		&s.Name, &s.Hostname, &s.Status, &s.LastSeenAt,
@@ -21,6 +21,7 @@ func scanServer(row pgx.Row) (*Server, error) {
 		&s.LicenseType, &s.LicenseStatus, &s.LicenseLicensedTo, &s.LicenseValidTill,
 		&s.BackupDataPath, &disk, &jobs, &s.BackupStatusRaw, &s.TaskDBRaw,
 		&restic, &errs, &warnings, &accounts, &destinations, &restorePoints,
+		&tags, &s.Notes, &s.PanelHint, &s.InstallStatus, &s.InstallMessage, &s.InstallStepAt,
 	)
 	if err != nil {
 		return nil, err
@@ -33,6 +34,10 @@ func scanServer(row pgx.Row) (*Server, error) {
 	_ = json.Unmarshal(accounts, &s.Accounts)
 	_ = json.Unmarshal(destinations, &s.Destinations)
 	_ = json.Unmarshal(restorePoints, &s.RestorePoints)
+	_ = json.Unmarshal(tags, &s.Tags)
+	if s.Tags == nil {
+		s.Tags = []string{}
+	}
 	if len(restic) > 0 && string(restic) != "null" {
 		_ = json.Unmarshal(restic, &s.Restic)
 	}
@@ -74,7 +79,8 @@ SELECT s.id::text, s.client_id::text, c.name, COALESCE(s.group_id::text,''), COA
        s.license_type, s.license_status, s.license_licensed_to, s.license_valid_till,
        s.backup_data_path, s.disk, s.jobs, s.backup_status_raw, s.task_db_raw,
        s.restic, s.errors, s.warnings,
-       s.accounts, s.destinations, s.restore_points
+       s.accounts, s.destinations, s.restore_points,
+       s.tags, s.notes, s.panel_hint, s.install_status, s.install_message, s.install_step_at
 FROM servers s
 JOIN clients c ON c.id = s.client_id
 LEFT JOIN groups g ON g.id = s.group_id`

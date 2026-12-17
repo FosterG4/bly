@@ -50,6 +50,12 @@ type Server struct {
 	Restic            map[string]any   `json:"restic"`
 	Errors            []map[string]any `json:"errors"`
 	Warnings          []string         `json:"warnings"`
+	Tags              []string         `json:"tags"`
+	Notes             string           `json:"notes"`
+	PanelHint         string           `json:"panel_hint"`
+	InstallStatus     string           `json:"install_status"`
+	InstallMessage    string           `json:"install_message"`
+	InstallStepAt     *time.Time       `json:"install_step_at"`
 	HeartbeatHealthy  bool             `json:"heartbeat_healthy"`
 	HeartbeatAgeSec   int64            `json:"heartbeat_age_sec"`
 }

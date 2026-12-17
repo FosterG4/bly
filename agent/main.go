@@ -26,9 +26,37 @@ func main() {
 		return
 	}
 
-	cfg, err := loadConfig(configPath(*cfgPath))
+	cfgFile := configPath(*cfgPath)
+	cfg, err := loadConfig(cfgFile)
 	if err != nil {
 		log.Fatalf("agent: %v", err)
+	}
+	// One-command onboarding: install.sh writes a token-only config. Exchange
+	// the single-use token for a client certificate, persist it, and continue
+	// with mTLS from here on.
+	if cfg.Token != "" && (cfg.AgentCertPEM == "" || cfg.AgentKeyPEM == "") {
+		boot, err := newHubClient(cfg)
+		if err != nil {
+			log.Fatalf("agent: %v", err)
+		}
+		ectx, ecancel := context.WithTimeout(context.Background(), 60*time.Second)
+		enr, err := boot.Enroll(ectx)
+		ecancel()
+		if err != nil {
+			log.Fatalf("agent: enroll failed (token expired or already used?): %v", err)
+		}
+		cfg.ServerID = enr.ServerID
+		cfg.ServerName = enr.ServerName
+		cfg.AgentCertPEM = enr.AgentCertPEM
+		cfg.AgentKeyPEM = enr.AgentKeyPEM
+		cfg.HubPublicKey = enr.HubPublicKey
+		cfg.ProtocolVersion = enr.ProtocolVersion
+		cfg.Token = ""
+		if err := saveConfig(cfgFile, cfg); err != nil {
+			log.Printf("[agent] warning: enrolled but could not persist certificate to %s: %v", cfgFile, err)
+		} else {
+			log.Printf("[agent] enrolled server_id=%s; certificate saved to %s", enr.ServerID, cfgFile)
+		}
 	}
 	client, err := newHubClient(cfg)
 	if err != nil {

@@ -62,8 +62,14 @@ waits for health checks, and wires the dashboard to the hub over the compose net
   `localhost` (e.g. `ssh -N -L 3000:127.0.0.1:3000 root@host`) or HTTPS — not plain HTTP on a public IP.
 - Alerts can be pushed to a webhook with `GBACKUP_ALERT_WEBHOOK_URL` (JSON POST on each newly appearing alert).
 - Stop with `docker compose down` (add `-v` to delete the database and certificate volumes and start clean).
-- Install the agent bundle from the server page, copy it to the client as `/etc/gbackup/agent.json` (mode `0600`)
-  and run the agent; it appears healthy in the dashboard within one poll interval.
+- **Add a server** in the dashboard (name, hostname/IP, panel, optional tags/notes) and copy the single install command
+  it shows: `curl -fsSL <base>/install.sh | sudo bash -s -- --token=<one-time-token>`. The token is single-use and
+  expires (`GBACKUP_INSTALL_TOKEN_TTL`, default 1h); regenerate it from the server page if needed. The installer checks
+  OS/panel/Backuply, installs the agent as a systemd service and enrolls it (the token is exchanged for a client
+  certificate; the agent then talks mTLS), and the dashboard turns **Online** by itself. Re-running a fresh command
+  repairs/upgrades the same server; `--uninstall` removes the agent.
+- Legacy/manual alternative: **Issue bundle** on the server page, copy the JSON to `/etc/gbackup/agent.json` (mode
+  `0600`) and run the agent; it appears healthy in the dashboard within one poll interval.
 
 ### Dashboard on a domain (HTTPS, optional Caddy profile)
 
@@ -81,6 +87,8 @@ docker compose --profile tls up -d --build
 - `GBACKUP_DASHBOARD_ORIGIN` (hub env) must include `https://<domain>` or cross-origin protection refuses dashboard
   writes (login included) with 403; keep `http://localhost:3000` in the list if you also use an SSH tunnel.
 - The hub keeps serving agents on `:8443` with its internal CA.
+- Caddy also routes `/install.sh` and `/install/*` to the hub, so the install command uses the public certificate
+  (`GBACKUP_INSTALL_BASE=https://<domain>`); the hub CA is baked into `install.sh` for the agent download and reports.
 
 Manual (non-Docker) development follows.
 
@@ -189,6 +197,9 @@ The agent reads adapter configuration from environment variables (put them in `/
 | `GBACKUP_FAILED_ALERT_WINDOW` | `24h` | A failed backup raises a `failed_backup` alert until this window passes or a later backup succeeds |
 | `GBACKUP_MISSED_SCHEDULE_GRACE` | `2m` | Grace after an enabled job's cron fire time before a `missed_schedule` alert is raised |
 | `GBACKUP_ALERT_WEBHOOK_URL` | — | POST newly appearing alerts as JSON to this URL (deduplicated until the alert resolves) |
+| `GBACKUP_INSTALL_BASE` | `GBACKUP_HUB_PUBLIC_URL` | Public base URL for `/install.sh`, `/install/agent` and install reports (set it to the dashboard HTTPS domain behind Caddy) |
+| `GBACKUP_INSTALL_TOKEN_TTL` | `1h` | Lifetime of a one-time install token |
+| `GBACKUP_AGENT_BINARY` | — | Path to the linux agent binary served at `GET /install/agent` (the Docker image builds it into the hub image) |
 | `GBACKUP_SIGNING_KEY` | DB `hub_keys.signing_seed` | 32-byte ed25519 seed (hex/base64) |
 | `GBACKUP_TLS_DIR` | DB `hub_keys` | Directory with `ca.crt`, `ca.key`, `hub.crt`, `hub.key` |
 | `GBACKUP_KEK` | **required** unless `GBACKUP_SIGNING_KEY` + `GBACKUP_TLS_DIR` are both set | 32-byte key-encryption key (64 hex or base64). Seals `signing_seed`, `ca_key`, `hub_key` in `hub_keys` with AES-256-GCM (`enc:v1:<nonce>:<tag>:<ct>`; row name bound as AAD). |

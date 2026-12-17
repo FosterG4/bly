@@ -9,6 +9,7 @@ import type {
   CommandInput,
   Drift,
   Group,
+  InstallCommand,
   MeResponse,
   OverviewResponse,
   Run,
@@ -116,7 +117,9 @@ export const api = {
     request<{ servers: Server[] }>(`/servers${qs(filters)}`),
   server: (id: string) => request<ServerDetailResponse>(`/servers/${id}`),
   createServer: (input: ServerInput) =>
-    request<{ server: Server }>('/servers', { method: 'POST', body: JSON.stringify(input) }),
+    request<{ server: Server; install: InstallCommand }>('/servers', { method: 'POST', body: JSON.stringify(input) }),
+  issueInstallToken: (id: string) =>
+    request<{ install: InstallCommand }>(`/servers/${id}/install-token`, { method: 'POST' }),
   updateServer: (id: string, patch: { name?: string; group_id?: string; disabled?: boolean }) =>
     request<{ server: Server }>(`/servers/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteServer: (id: string) => request<{ ok: boolean }>(`/servers/${id}`, { method: 'DELETE' }),

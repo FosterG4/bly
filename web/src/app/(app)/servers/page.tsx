@@ -3,11 +3,10 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Plus, Server as ServerIcon } from 'lucide-react';
-import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { fmtAgo, fmtPct, hasRole } from '@/lib/utils';
 import { useAuth } from '@/components/auth-provider';
@@ -18,99 +17,135 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label, Select } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/ui/dialog';
 import { EmptyState, ErrorState, LoadingBlock, Notice } from '@/components/ui/feedback';
+import { CopyCommand } from '@/components/install-command';
+import type { InstallCommand, Server } from '@/lib/types';
 
 const formSchema = z.object({
-  client_id: z.string().min(1, 'Client is required'),
-  group_id: z.string(),
   name: z.string().trim().min(1, 'Name is required').max(120),
   hostname: z.string().trim().max(255),
+  panel: z.string(),
+  tags: z.string().max(400),
+  notes: z.string().max(500),
 });
 type FormValues = z.infer<typeof formSchema>;
 
 function AddServerDialog({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [serverError, setServerError] = React.useState('');
-  const clients = useQuery({ queryKey: ['clients'], queryFn: api.clients });
+  const [install, setInstall] = React.useState<InstallCommand | null>(null);
   const {
     register,
     handleSubmit,
-    control,
     reset,
     formState: { errors },
-  } = useForm<FormValues>({ resolver: zodResolver(formSchema), defaultValues: { client_id: '', group_id: '', name: '', hostname: '' } });
-  const clientId = useWatch({ control, name: 'client_id' });
-  const groups = useQuery({
-    queryKey: ['groups', clientId],
-    queryFn: () => api.groups(clientId),
-    enabled: !!clientId,
+  } = useForm<FormValues>({
+    resolver: zodResolver(formSchema),
+    defaultValues: { name: '', hostname: '', panel: 'auto', tags: '', notes: '' },
   });
   const create = useMutation({
     mutationFn: (v: FormValues) =>
       api.createServer({
-        client_id: v.client_id,
-        group_id: v.group_id || undefined,
         name: v.name,
         hostname: v.hostname || undefined,
+        panel: v.panel === 'auto' ? undefined : v.panel,
+        tags: v.tags.split(',').map((t) => t.trim()).filter(Boolean),
+        notes: v.notes || undefined,
       }),
-    onSuccess: () => {
-      toast.success('Server registered');
+    onSuccess: (res) => {
+      setServerError('');
+      setInstall(res.install);
       reset();
-      setOpen(false);
       onDone();
     },
-    onError: (e) => setServerError(e instanceof ApiError ? e.message : 'Failed to register server'),
+    onError: (e) => setServerError(e instanceof ApiError ? e.message : 'Failed to add server'),
   });
+  const close = (v: boolean) => {
+    setOpen(v);
+    if (!v) {
+      setServerError('');
+      setInstall(null);
+    }
+  };
+  // While the install command is visible, refresh the list so the server turns
+  // Online by itself when the agent enrolls (no manual page refresh).
+  React.useEffect(() => {
+    if (!open || !install) return;
+    const t = window.setInterval(() => onDone(), 3000);
+    return () => window.clearInterval(t);
+  }, [open, install, onDone]);
+
   return (
-    <Dialog open={open} onOpenChange={(v) => { setOpen(v); setServerError(''); }}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogTrigger asChild>
         <Button>
           <Plus className="h-4 w-4" aria-hidden /> Add server
         </Button>
       </DialogTrigger>
-      <DialogContent title="Register a server" description="After registering, issue an agent bundle to onboard it.">
+      <DialogContent
+        title={install ? 'Install the agent' : 'Add server'}
+        description={
+          install
+            ? 'Run this one command on the server as root. The status changes to Online by itself.'
+            : 'Register the server, then copy one command to install the agent.'
+        }
+      >
         {serverError && <Notice tone="err" className="mb-3">{serverError}</Notice>}
-        <form
-          className="space-y-3"
-          onSubmit={handleSubmit((v) => create.mutate(v))}
-          noValidate
-        >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="client_id">Client</Label>
-              <Select id="client_id" {...register('client_id')}>
-                <option value="">— select client —</option>
-                {(clients.data?.clients ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </Select>
-              {errors.client_id && <p className="mt-1 text-xs text-danger">{errors.client_id.message}</p>}
-            </div>
-            <div>
-              <Label htmlFor="group_id">Group (optional)</Label>
-              <Select id="group_id" {...register('group_id')} disabled={!clientId}>
-                <option value="">— none —</option>
-                {(groups.data?.groups ?? []).map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </Select>
+        {install ? (
+          <div className="space-y-3">
+            <CopyCommand command={install.command} label="Install command (run as root on the server)" />
+            <p className="text-xs text-muted-foreground">
+              One-time token, expires {new Date(install.expires_at).toLocaleString()}. The installer checks the OS,
+              panel and Backuply, installs the agent as a systemd service and enrolls it. Re-running with a new command
+              repairs or upgrades the agent on the same server.
+            </p>
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer">Uninstall command</summary>
+              <div className="mt-2">
+                <CopyCommand command={install.uninstall_command} label="Uninstall" />
+              </div>
+            </details>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button onClick={() => close(false)}>Done</Button>
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="name">Server name</Label>
-              <Input id="name" placeholder="web-01.example.com" {...register('name')} />
-              {errors.name && <p className="mt-1 text-xs text-danger">{errors.name.message}</p>}
+        ) : (
+          <form className="space-y-3" onSubmit={handleSubmit((v) => create.mutate(v))} noValidate>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="name">Name</Label>
+                <Input id="name" placeholder="web-01" {...register('name')} />
+                {errors.name && <p className="mt-1 text-xs text-danger">{errors.name.message}</p>}
+              </div>
+              <div>
+                <Label htmlFor="hostname">Hostname or IP</Label>
+                <Input id="hostname" placeholder="web-01.example.com" {...register('hostname')} />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="panel">Control panel</Label>
+                <Select id="panel" {...register('panel')}>
+                  <option value="auto">Auto-detect</option>
+                  <option value="cpanel">cPanel / WHM</option>
+                  <option value="directadmin">DirectAdmin</option>
+                  <option value="webuzo">Webuzo</option>
+                </Select>
+              </div>
+              <div>
+                <Label htmlFor="tags">Tags (optional, comma separated)</Label>
+                <Input id="tags" placeholder="prod, eu" {...register('tags')} />
+              </div>
             </div>
             <div>
-              <Label htmlFor="hostname">Hostname (optional)</Label>
-              <Input id="hostname" placeholder="web-01.example.com" {...register('hostname')} />
+              <Label htmlFor="notes">Notes (optional)</Label>
+              <Input id="notes" placeholder="Anything worth remembering" {...register('notes')} />
             </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={create.isPending}>Register server</Button>
-          </div>
-        </form>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => close(false)}>Cancel</Button>
+              <Button type="submit" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Save'}</Button>
+            </div>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -128,6 +163,11 @@ export default function ServersPage() {
   const servers = useQuery({
     queryKey: ['servers', clientId, groupId, status],
     queryFn: () => api.servers({ client_id: clientId || undefined, group_id: groupId || undefined, status: status || undefined }),
+    // Poll while any server is still waiting for its agent to enroll.
+    refetchInterval: (query) => {
+      const d = query.state.data as { servers: Server[] } | undefined;
+      return d?.servers?.some((s) => !s.last_seen_at && s.status !== 'disabled') ? 3000 : false;
+    },
   });
   const isAdmin = hasRole(me?.user.role, 'admin');
 
@@ -223,7 +263,7 @@ export default function ServersPage() {
                         {s.group_name && <span className="text-[11px]"> · {s.group_name}</span>}
                       </td>
                       <td className="px-3 py-2.5">
-                        {s.status === 'disabled' ? <StatusPill status="disabled" /> : s.heartbeat_healthy ? <StatusPill status="healthy" /> : <StatusPill status="offline" />}
+                        {s.status === 'disabled' ? <StatusPill status="disabled" /> : !s.last_seen_at ? <StatusPill status="pending" label="Waiting for agent" /> : s.heartbeat_healthy ? <StatusPill status="healthy" /> : <StatusPill status="offline" />}
                       </td>
                       <td className="px-3 py-2.5 tabular">{s.agent_version || '—'}</td>
                       <td className="px-3 py-2.5 tabular">{s.backuply_version || '—'}</td>

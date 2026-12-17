@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/gbackup/gbackup/proto"
 )
 
@@ -182,10 +184,54 @@ type agentBundle struct {
 }
 
 type ServerInput struct {
-	Name     string `json:"name"`
-	ClientID string `json:"client_id"`
-	GroupID  string `json:"group_id,omitempty"`
-	Hostname string `json:"hostname,omitempty"`
+	Name     string   `json:"name"`
+	ClientID string   `json:"client_id,omitempty"`
+	GroupID  string   `json:"group_id,omitempty"`
+	Hostname string   `json:"hostname,omitempty"`
+	Panel    string   `json:"panel,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+	Notes    string   `json:"notes,omitempty"`
+}
+
+// DefaultClientName is the client new servers are attached to when the Add
+// Server form does not specify one (spec: just Add Server; clients/groups are
+// optional in version 1).
+const DefaultClientName = "Default"
+
+// ensureDefaultClient returns the built-in default client id, creating it on
+// first use.
+func (h *Hub) ensureDefaultClient(ctx context.Context) (string, error) {
+	var id string
+	err := h.store.pool.QueryRow(ctx, `SELECT id::text FROM clients WHERE name = $1`, DefaultClientName).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	err = h.store.pool.QueryRow(ctx, `
+		INSERT INTO clients(name, notes) VALUES ($1, $2)
+		ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+		RETURNING id::text`, DefaultClientName, "Auto-created for servers added without a client").Scan(&id)
+	return id, err
+}
+
+// normalizeServerTags trims, de-duplicates and caps tags.
+func normalizeServerTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	seen := map[string]bool{}
+	for _, t := range tags {
+		t = strings.ToLower(sanitizeStr(t, 40))
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+		if len(out) == 20 {
+			break
+		}
+	}
+	return out
 }
 
 func (h *Hub) svcCreateServer(ctx context.Context, u *User, in ServerInput) (Server, error) {
@@ -193,8 +239,30 @@ func (h *Hub) svcCreateServer(ctx context.Context, u *User, in ServerInput) (Ser
 	clientID := strings.TrimSpace(in.ClientID)
 	groupID := strings.TrimSpace(in.GroupID)
 	hostname := strings.TrimSpace(in.Hostname)
-	if name == "" || clientID == "" {
-		return Server{}, errBadRequest("validation", "name and client_id are required")
+	if name == "" {
+		return Server{}, errBadRequest("validation", "name is required")
+	}
+	if len(name) > 120 {
+		name = name[:120]
+	}
+	panel := strings.ToLower(strings.TrimSpace(in.Panel))
+	switch panel {
+	case "", "auto", "cpanel", "directadmin", "webuzo":
+	default:
+		return Server{}, errBadRequest("validation", "panel must be auto, cpanel, directadmin or webuzo")
+	}
+	if panel == "auto" {
+		panel = ""
+	}
+	tags := normalizeServerTags(in.Tags)
+	tagsJSON, _ := json.Marshal(tags)
+	notes := sanitizeStr(in.Notes, 500)
+	if clientID == "" {
+		def, err := h.ensureDefaultClient(ctx)
+		if err != nil {
+			return Server{}, err
+		}
+		clientID = def
 	}
 	if !uuidRe.MatchString(clientID) {
 		return Server{}, errBadRequest("validation", "invalid client_id")
@@ -211,9 +279,9 @@ func (h *Hub) svcCreateServer(ctx context.Context, u *User, in ServerInput) (Ser
 	}
 	var id string
 	err := h.store.pool.QueryRow(ctx, `
-		INSERT INTO servers(client_id, group_id, name, hostname)
-		VALUES ($1, NULLIF($2,'')::uuid, $3, $4) RETURNING id::text`,
-		clientID, groupID, name, hostname).Scan(&id)
+		INSERT INTO servers(client_id, group_id, name, hostname, panel_hint, tags, notes)
+		VALUES ($1, NULLIF($2,'')::uuid, $3, $4, $5, $6, $7) RETURNING id::text`,
+		clientID, groupID, name, hostname, panel, tagsJSON, notes).Scan(&id)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return Server{}, errConflict("conflict", "server name already exists for this client")

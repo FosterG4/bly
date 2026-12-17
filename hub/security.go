@@ -28,7 +28,8 @@ func adminAuth(user, password string, next http.Handler) (http.Handler, error) {
 	wantPass := sha256.Sum256([]byte(password))
 	protected := http.NewCrossOriginProtection().Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, "/api/v1/") ||
+			r.URL.Path == "/install.sh" || strings.HasPrefix(r.URL.Path, "/install/") {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -1,17 +1,32 @@
 # Optional HTTPS front for the dashboard (compose profile "tls").
 #
 # Caddy obtains and renews a Let's Encrypt certificate for the dashboard domain
-# (HTTP-01 needs public ports 80/443) and proxies everything to the Next.js
-# dashboard on the compose network. The web container itself stays bound to
-# loopback:3000; only Caddy is exposed. The dashboard session cookie is
-# __Host- (Secure), so serving it over https://<domain> is what lets a browser
-# use the dashboard without a localhost SSH tunnel.
+# (HTTP-01 needs public ports 80/443) and proxies the dashboard to the Next.js
+# container. One-command onboarding endpoints (install.sh, the agent binary,
+# enroll/report) are served by the hub and reachable on the same domain over
+# the public certificate, so `curl -fsSL https://<domain>/install.sh` works
+# without any --insecure flag. The web container itself stays bound to
+# loopback:3000; only Caddy is exposed.
 #
 # Enable with: docker compose --profile tls up -d --build
 #   GBACKUP_DASHBOARD_HOST=dashboard.example.com
 #   GBACKUP_DASHBOARD_BIND=0.0.0.0
 #   GBACKUP_DASHBOARD_ORIGIN=https://dashboard.example.com
+#   GBACKUP_INSTALL_BASE=https://dashboard.example.com
 {$GBACKUP_DASHBOARD_HOST:dashboard.gdev.site} {
 	encode zstd gzip
-	reverse_proxy web:3000
+
+	@install path /install.sh /install/*
+	handle @install {
+		reverse_proxy hub:8443 {
+			transport http {
+				tls_trusted_ca_cert_file /certs/hub-ca.crt
+				tls_server_name hub
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
 }

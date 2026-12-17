@@ -141,6 +141,33 @@ func (c *HubClient) ReportResult(ctx context.Context, commandID string, res prot
 	return c.do(ctx, http.MethodPost, "/agent/v1/commands/"+commandID+"/result", res, nil)
 }
 
+// EnrollResponse is returned by POST /agent/v1/enroll.
+type EnrollResponse struct {
+	ServerID        string `json:"server_id"`
+	ServerName      string `json:"server_name"`
+	AgentCertPEM    string `json:"agent_cert_pem"`
+	AgentKeyPEM     string `json:"agent_key_pem"`
+	HubPublicKey    string `json:"hub_public_key"`
+	ProtocolVersion string `json:"protocol_version"`
+}
+
+// Enroll exchanges the one-time install token for a client certificate. The
+// client is created from a token-only config (TLS verified by ca_cert_pem, no
+// client certificate yet).
+func (c *HubClient) Enroll(ctx context.Context) (EnrollResponse, error) {
+	var out EnrollResponse
+	if err := c.do(ctx, http.MethodPost, "/agent/v1/enroll", map[string]any{}, &out); err != nil {
+		return out, err
+	}
+	if out.ServerID == "" || out.AgentCertPEM == "" || out.AgentKeyPEM == "" {
+		return out, errors.New("agent: hub returned an incomplete enrollment response")
+	}
+	if out.ProtocolVersion != "" && out.ProtocolVersion != proto.ProtocolVersion {
+		return out, fmt.Errorf("agent: hub protocol %q unsupported (agent speaks %s)", out.ProtocolVersion, proto.ProtocolVersion)
+	}
+	return out, nil
+}
+
 // VerifyCommands checks protocol version, whitelist, server binding, signature
 // (ed25519 over the canonical bytes) and signature age.
 func (c *HubClient) VerifyCommands(commands []proto.SignedCommand) ([]proto.SignedCommand, []proto.SignedCommand, error) {

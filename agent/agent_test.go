@@ -155,13 +155,25 @@ func TestConfigValidate(t *testing.T) {
 		t.Fatal("http hub URL must be rejected")
 	}
 	c.HubURL = "https://hub.example.com"
+	c.CACertPEM = "ca"
 	c.Token = "tok"
 	if err := c.validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
+	// Bootstrap config from install.sh: token only, no server_id or cert yet.
+	boot := &Config{HubURL: "https://hub.example.com", CACertPEM: "ca", Token: "tok"}
+	if err := boot.validate(); err != nil {
+		t.Fatalf("token-only bootstrap config rejected: %v", err)
+	}
+	if err := (&Config{HubURL: "https://hub.example.com", CACertPEM: "ca"}).validate(); err == nil {
+		t.Fatal("missing token and cert must fail")
+	}
 	c.Token = ""
 	if err := c.validate(); err == nil {
 		t.Fatal("missing token and cert must fail")
+	}
+	if err := (&Config{HubURL: "https://hub.example.com", CACertPEM: "ca", AgentCertPEM: "cert", AgentKeyPEM: "key"}).validate(); err == nil {
+		t.Fatal("enrolled config without server_id must fail")
 	}
 }
 

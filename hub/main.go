@@ -28,13 +28,18 @@ type Hub struct {
 	hubURL  string
 	pollSec int
 	// commandTTL is how long a command may wait to be confirmed or delivered.
-	commandTTL time.Duration
+	commandTTL     time.Duration
 	version        string
 	trustedNets    []*net.IPNet
 	trustedOrigins []string
 	limiter        *loginRateLimiter
 	webhookURL     string
 	alertSeen      map[string]bool
+	// One-command onboarding: base URL for install.sh (GBACKUP_INSTALL_BASE,
+	// defaults to hubURL), install-token lifetime and agent binary path.
+	installBaseURL  string
+	installTTL      time.Duration
+	agentBinaryPath string
 }
 
 func envOr(key, fallback string) string {
@@ -114,19 +119,23 @@ func main() {
 	}
 
 	hub := &Hub{
-		store:   store,
-		keys:    keys,
-		alerts:  alerts,
-		hubURL:  publicURL,
-		pollSec: max(envInt("GBACKUP_POLL_SECONDS", 60), 10),
+		store:          store,
+		keys:           keys,
+		alerts:         alerts,
+		hubURL:         publicURL,
+		pollSec:        max(envInt("GBACKUP_POLL_SECONDS", 60), 10),
 		version:        "1.1.0",
 		trustedNets:    parseTrustedProxies(os.Getenv("GBACKUP_TRUSTED_PROXIES")),
 		trustedOrigins: commaList(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),
 		limiter:        newLoginRateLimiter(),
 		webhookURL:     strings.TrimSpace(os.Getenv("GBACKUP_ALERT_WEBHOOK_URL")),
 		alertSeen:      map[string]bool{},
+
+		installBaseURL:  strings.TrimSpace(os.Getenv("GBACKUP_INSTALL_BASE")),
+		agentBinaryPath: strings.TrimSpace(os.Getenv("GBACKUP_AGENT_BINARY")),
 	}
 	hub.commandTTL = envDur("GBACKUP_COMMAND_TTL", 24*time.Hour)
+	hub.installTTL = envDur("GBACKUP_INSTALL_TOKEN_TTL", time.Hour)
 	if err := hub.ensureBootstrapAdmin(ctx, envOr("GBACKUP_ADMIN_USER", "admin"), os.Getenv("GBACKUP_ADMIN_PASSWORD")); err != nil {
 		log.Fatalf("auth: %v", err)
 	}
@@ -179,6 +188,13 @@ func (h *Hub) routes(mux *http.ServeMux) {
 	// Agent protocol.
 	mux.HandleFunc("POST /agent/v1/sync", h.handleAgentSync)
 	mux.HandleFunc("POST /agent/v1/commands/{id}/result", withID(h.handleAgentCommandResult))
+	mux.HandleFunc("POST /agent/v1/enroll", h.handleAgentEnroll)
+	mux.HandleFunc("POST /agent/v1/install-report", h.handleAgentInstallReport)
+
+	// One-command onboarding: installer script and agent binary (public; the
+	// one-time token gates enrollment, not the download).
+	mux.HandleFunc("GET /install.sh", h.handleInstallScript)
+	mux.HandleFunc("GET /install/agent", h.handleInstallAgent)
 
 	// Health and metrics (Basic auth for /metrics is enforced in adminAuth).
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

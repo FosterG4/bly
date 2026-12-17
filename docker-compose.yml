@@ -46,6 +46,11 @@ services:
       GBACKUP_MISSED_SCHEDULE_GRACE: ${GBACKUP_MISSED_SCHEDULE_GRACE:-2m}
       # Optional: POST newly appearing alerts (JSON) to this URL.
       GBACKUP_ALERT_WEBHOOK_URL: ${GBACKUP_ALERT_WEBHOOK_URL:-}
+      # One-command onboarding: base URL for install.sh / agent download (empty
+      # = GBACKUP_HUB_PUBLIC_URL), one-time install token lifetime, agent binary.
+      GBACKUP_INSTALL_BASE: ${GBACKUP_INSTALL_BASE:-}
+      GBACKUP_INSTALL_TOKEN_TTL: ${GBACKUP_INSTALL_TOKEN_TTL:-1h}
+      GBACKUP_AGENT_BINARY: /usr/local/bin/gbackup-agent
       GBACKUP_CA_CERT_FILE: /certs/hub-ca.crt
     volumes:
       - certs:/certs
@@ -94,6 +99,7 @@ services:
       GBACKUP_DASHBOARD_HOST: ${GBACKUP_DASHBOARD_HOST:-dashboard.gdev.site}
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/certs:ro
       - caddy_data:/data
       - caddy_config:/config
     ports:

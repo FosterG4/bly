@@ -110,6 +110,12 @@ export interface Server {
   license_licensed_to: string;
   license_valid_till: string;
   backup_data_path: string;
+  tags: string[];
+  notes: string;
+  panel_hint: string;
+  install_status: string;
+  install_message: string;
+  install_step_at: string | null;
   disk: DiskUsage[];
   accounts: InventoryAccount[];
   destinations: InventoryDestination[];
@@ -126,9 +132,20 @@ export interface Server {
 
 export interface ServerInput {
   name: string;
-  client_id: string;
+  client_id?: string;
   group_id?: string;
   hostname?: string;
+  panel?: string;
+  tags?: string[];
+  notes?: string;
+}
+
+export interface InstallCommand {
+  server_id: string;
+  token: string;
+  command: string;
+  uninstall_command: string;
+  expires_at: string;
 }
 
 export interface Template {

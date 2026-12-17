@@ -27,13 +27,14 @@ import { PageHeader } from '@/components/page-header';
 import { StatusPill } from '@/components/status-pill';
 import { CommandDialog } from '@/components/command-dialog';
 import { BundleDialog, ConfirmActionDialog } from '@/components/server-actions';
+import { CopyCommand } from '@/components/install-command';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingBlock, Notice } from '@/components/ui/feedback';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
-import type { Command, Server } from '@/lib/types';
+import type { Command, InstallCommand, Server } from '@/lib/types';
 
 const TABS = ['overview', 'jobs', 'inventory', 'runs', 'commands'] as const;
 type Tab = (typeof TABS)[number];
@@ -191,11 +192,18 @@ export function ServerDetail({ id }: { id: string }) {
   const [selectedCommand, setSelectedCommand] = React.useState<Command | null>(null);
   const [confirmCommand, setConfirmCommand] = React.useState<{ cmd: Command; action: 'confirm' | 'cancel' } | null>(null);
   const [actionError, setActionError] = React.useState('');
+  const [installInfo, setInstallInfo] = React.useState<InstallCommand | null>(null);
 
   const detail = useQuery({
     queryKey: ['server', id],
     queryFn: () => api.server(id),
     enabled: !!id,
+    // Live status: fast polling until the agent has reported, then keep the
+    // heartbeat reasonably fresh without a manual refresh.
+    refetchInterval: (query) => {
+      const d = query.state.data as { server?: Server } | undefined;
+      return d?.server && !d.server.last_seen_at ? 3000 : 15000;
+    },
   });
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api.groups() });
 
@@ -229,6 +237,15 @@ export function ServerDetail({ id }: { id: string }) {
       invalidate();
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Refresh failed'),
+  });
+
+  const installMut = useMutation({
+    mutationFn: () => api.issueInstallToken(id),
+    onSuccess: (res) => {
+      setInstallInfo(res.install);
+      toast.success('Install command generated');
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not generate install command'),
   });
 
   const openCommand = (type: string) => {
@@ -273,7 +290,15 @@ export function ServerDetail({ id }: { id: string }) {
         description={`${s.client_name}${s.group_name ? ` / ${s.group_name}` : ''} · ${s.hostname || 'no hostname'} · last seen ${fmtAgo(s.last_seen_at)}`}
         actions={
           <>
-            {s.status === 'disabled' ? <StatusPill status="disabled" /> : s.heartbeat_healthy ? <StatusPill status="healthy" /> : <StatusPill status="offline" />}
+            {s.status === 'disabled' ? (
+              <StatusPill status="disabled" />
+            ) : !s.last_seen_at ? (
+              <StatusPill status="pending" label="Waiting for agent" />
+            ) : s.heartbeat_healthy ? (
+              <StatusPill status="healthy" />
+            ) : (
+              <StatusPill status="offline" />
+            )}
             {canOperate && (
               <>
                 <Button size="sm" onClick={() => openCommand('backup_now')}>
@@ -350,6 +375,57 @@ export function ServerDetail({ id }: { id: string }) {
 
       {tab === 'overview' && (
         <>
+          {!s.last_seen_at && (
+            <Card className="mb-4">
+              <CardHeader>
+                <CardTitle>Install the agent</CardTitle>
+                <CardDescription>
+                  Run one command on the server as root. The installer checks the OS, panel and Backuply, installs the
+                  agent as a systemd service and enrolls it; this page switches to Online by itself.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {s.status === 'disabled' && (
+                  <Notice tone="warn">This server is disabled. Enable it before installing the agent.</Notice>
+                )}
+                {s.install_status === 'failed' && (
+                  <Notice tone="err">
+                    Installer failed{s.install_message ? `: ${s.install_message}` : ''}. Fix the cause and generate a new
+                    command.
+                  </Notice>
+                )}
+                {s.install_status && s.install_status !== 'failed' && (
+                  <Notice tone="info">Installer status: {s.install_status}{s.install_message ? ` — ${s.install_message}` : ''}</Notice>
+                )}
+                {installInfo ? (
+                  <>
+                    <CopyCommand command={installInfo.command} label="Install command (run as root on the server)" />
+                    <p className="text-xs text-muted-foreground">
+                      One-time token, expires {new Date(installInfo.expires_at).toLocaleString()}. Generating a new command
+                      invalidates this one.
+                    </p>
+                    <details className="text-xs text-muted-foreground">
+                      <summary className="cursor-pointer">Uninstall command</summary>
+                      <div className="mt-2">
+                        <CopyCommand command={installInfo.uninstall_command} label="Uninstall" />
+                      </div>
+                    </details>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {isAdmin ? (
+                      <Button size="sm" onClick={() => installMut.mutate()} disabled={installMut.isPending || s.status === 'disabled'}>
+                        {s.install_status === 'waiting' ? 'Generate new install command' : 'Generate install command'}
+                      </Button>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">An admin can generate the install command.</p>
+                    )}
+                    <span className="text-xs text-muted-foreground">Existing bundle flow: Issue bundle (legacy).</span>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Card className="p-4">
               <p className="text-xs text-muted-foreground">Backuply</p>

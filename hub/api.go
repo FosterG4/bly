@@ -130,6 +130,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/v1/servers/{id}", withAPIID(h.apiUpdateServer))
 	mux.HandleFunc("DELETE /api/v1/servers/{id}", withAPIID(h.apiDeleteServer))
 	mux.HandleFunc("POST /api/v1/servers/{id}/bundle", withAPIID(h.apiIssueBundle))
+	mux.HandleFunc("POST /api/v1/servers/{id}/install-token", withAPIID(h.apiIssueInstallToken))
 
 	mux.HandleFunc("GET /api/v1/templates", h.apiListTemplates)
 	mux.HandleFunc("POST /api/v1/templates", h.apiCreateTemplate)
@@ -631,7 +632,28 @@ func (h *Hub) apiCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	writeAPIJSON(w, 201, map[string]any{"server": srv})
+	info, err := h.svcIssueInstallToken(r.Context(), u, srv.ID)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeAPIJSON(w, 201, map[string]any{"server": srv, "install": info})
+}
+
+// apiIssueInstallToken creates a new one-time install command for a server,
+// invalidating any unused previous token.
+func (h *Hub) apiIssueInstallToken(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	if !roleCanAdmin(u.Role) {
+		writeAPIError(w, errForbidden("admin role required"))
+		return
+	}
+	info, err := h.svcIssueInstallToken(r.Context(), u, r.PathValue("id"))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeAPIJSON(w, http.StatusOK, map[string]any{"install": info})
 }
 
 func (h *Hub) apiUpdateServer(w http.ResponseWriter, r *http.Request) {

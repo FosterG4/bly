@@ -16,7 +16,7 @@ type Config struct {
 	ServerID        string `json:"server_id"`
 	ServerName      string `json:"server_name"`
 	HubURL          string `json:"hub_url"`
-	Token           string `json:"token"`
+	Token           string `json:"token,omitempty"`
 	CACertPEM       string `json:"ca_cert_pem"`
 	AgentCertPEM    string `json:"agent_cert_pem"`
 	AgentKeyPEM     string `json:"agent_key_pem"`
@@ -63,19 +63,60 @@ func loadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) validate() error {
-	if c.ServerID == "" {
-		return errors.New("config: server_id is required")
-	}
 	if c.HubURL == "" {
 		return errors.New("config: hub_url is required")
 	}
 	if !strings.HasPrefix(c.HubURL, "https://") {
 		return errors.New("config: hub_url must use https")
 	}
+	// A token alone is a bootstrap config (install.sh): the agent exchanges it
+	// for a client certificate before its first sync, so server_id may still
+	// be empty at this point.
 	if c.Token == "" && (c.AgentCertPEM == "" || c.AgentKeyPEM == "") {
 		return errors.New("config: either token or agent client certificate is required")
 	}
+	if c.AgentCertPEM != "" && (c.AgentKeyPEM == "" || c.ServerID == "") {
+		return errors.New("config: server_id and agent_key_pem are required with an agent certificate")
+	}
+	if c.AgentCertPEM == "" && c.AgentKeyPEM != "" {
+		return errors.New("config: agent_cert_pem is required with agent_key_pem")
+	}
+	if c.CACertPEM == "" {
+		return errors.New("config: ca_cert_pem is required to verify the hub")
+	}
 	return nil
+}
+
+// saveConfig persists the configuration after enrollment (the certificate
+// replaces the single-use token). Written atomically with mode 0600 so only
+// the root-owned agent can read the private key.
+func saveConfig(path string, c *Config) error {
+	doc := map[string]any{
+		"server_id":        c.ServerID,
+		"server_name":      c.ServerName,
+		"hub_url":          c.HubURL,
+		"ca_cert_pem":      c.CACertPEM,
+		"agent_cert_pem":   c.AgentCertPEM,
+		"agent_key_pem":    c.AgentKeyPEM,
+		"hub_public_key":   c.HubPublicKey,
+		"protocol_version": c.ProtocolVersion,
+	}
+	if c.Token != "" {
+		doc["token"] = c.Token
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // applyEnv lets the operator override adapter settings on the server without

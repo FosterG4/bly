@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# GBackup agent installer (rendered by the hub, do not edit on the server).
+#
+#   curl -fsSL <dashboard>/install.sh | sudo bash -s -- --token=***
+#   curl -fsSL <dashboard>/install.sh | sudo bash -s -- --uninstall
+#
+# The token is single-use and expires (default 1 hour); generate a new command
+# in the dashboard if it stopped working. Re-running with a fresh command
+# upgrades/repairs the agent on the same server (no duplicate server is made).
+# Use --force to discard an existing enrollment on this server and re-enroll.
+set -euo pipefail
+
+HUB_URL="@@HUB_URL@@"
+BASE_URL="@@BASE_URL@@"
+CONFIG_DIR="/etc/gbackup"
+CONFIG_FILE="$CONFIG_DIR/agent.json"
+BIN_PATH="/usr/local/bin/gbackup-agent"
+UNIT_PATH="/etc/systemd/system/gbackup-agent.service"
+CA_FILE="$(mktemp /tmp/gbackup-ca.XXXXXX)"
+STEP="preflight"
+TOKEN=""
+MODE="install"
+FORCE=0
+
+cleanup() { rm -f "$CA_FILE"; }
+trap cleanup EXIT
+
+say() { printf '[gbackup] %s\n' "$*"; }
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  install.sh --token=***       install, repair or upgrade the GBackup agent
+  install.sh --uninstall [--token=***]
+Options:
+  --hub=URL       override the hub URL baked into this script
+  --force         discard an existing enrollment and enroll again with --token
+USAGE
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --token=*) TOKEN="${arg#*=}" ;;
+    --hub=*) HUB_URL="${arg#*=}" ;;
+    --uninstall) MODE="uninstall" ;;
+    --force) FORCE=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; echo "[gbackup] unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+cat > "$CA_FILE" <<'GBACKUP_CA_EOF'
+@@CA_PEM@@
+GBACKUP_CA_EOF
+
+# report <token> <status> <step> <message> — best effort progress to the hub.
+report() {
+  local tok="$1" st="$2" sp="$3" msg="$4" body
+  [ -n "$tok" ] || return 0
+  [ -s "$CA_FILE" ] || return 0
+  body=$(python3 - "$st" "$sp" "$msg" <<'PY' 2>/dev/null || true
+import json, sys
+print(json.dumps({"status": sys.argv[1], "step": sys.argv[2], "message": sys.argv[3]}))
+PY
+)
+  [ -n "$body" ] || return 0
+  curl -fsS -m 10 --cacert "$CA_FILE" -H "X-Agent-Token: $tok" \
+    -H 'Content-Type: application/json' -X POST --data "$body" \
+    "$BASE_URL/agent/v1/install-report" >/dev/null 2>&1 || true
+}
+
+fail() {
+  local msg="$1" hint="${2:-}"
+  printf '[gbackup] FAILED (%s): %s\n' "$STEP" "$msg" >&2
+  [ -n "$hint" ] && printf '[gbackup] fix: %s\n' "$hint" >&2
+  report "$TOKEN" failed "$STEP" "$msg${hint:+; fix: $hint}"
+  exit 1
+}
+
+if [ "$MODE" = "uninstall" ]; then
+  STEP="uninstall"
+  say "Removing the GBackup agent"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now gbackup-agent >/dev/null 2>&1 || true
+  fi
+  rm -f "$UNIT_PATH" "$BIN_PATH" "$CONFIG_FILE"
+  rm -rf "$CONFIG_DIR"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+  say "Uninstalled. Delete the server in the dashboard if you no longer need it."
+  exit 0
+fi
+
+# ---- preflight -------------------------------------------------------------
+STEP="preflight"
+[ "$(id -u)" = "0" ] || fail "must run as root" "run the whole line with sudo: curl -fsSL $BASE_URL/install.sh | sudo bash -s -- --token=***"
+[ "$(uname -s)" = "Linux" ] || fail "unsupported OS: $(uname -s)" "the GBackup agent supports Linux servers"
+case "$(uname -m)" in
+  x86_64|amd64) ;;
+  *) fail "unsupported architecture: $(uname -m)" "only x86_64 builds are published" ;;
+esac
+command -v curl >/dev/null 2>&1 || fail "curl is required" "install curl (e.g. dnf install -y curl) and re-run"
+command -v python3 >/dev/null 2>&1 || fail "python3 is required" "install python3 and re-run"
+command -v systemctl >/dev/null 2>&1 || fail "systemd is required" "this installer sets up a systemd service"
+[ -n "$TOKEN" ] || fail "missing --token" "copy the install command from the dashboard (Add server)"
+case "$HUB_URL" in
+  https://*) ;;
+  *) fail "hub URL must use https: $HUB_URL" "generate a new install command in the dashboard" ;;
+esac
+
+STEP="panel"
+PANEL="unknown"
+if [ -d /usr/local/cpanel ]; then PANEL="cpanel"
+elif [ -d /usr/local/directadmin ]; then PANEL="directadmin"
+elif [ -d /usr/local/webuzo ]; then PANEL="webuzo"
+fi
+say "Detected panel: $PANEL"
+
+STEP="backuply"
+if command -v backuply >/dev/null 2>&1; then
+  say "Backuply found: $(backuply -v 2>/dev/null | head -n 1)"
+elif [ -x /usr/bin/backuply ]; then
+  say "Backuply found: $(/usr/bin/backuply -v 2>/dev/null | head -n 1)"
+else
+  fail "Backuply Server is not installed on this server" \
+    "install Backuply first (https://backuply.com/docs/getting-started-backuply-server/how-to-install-backuply-server), then re-run this command"
+fi
+
+# ---- download the agent ----------------------------------------------------
+STEP="download"
+report "$TOKEN" running "download" "downloading the agent binary"
+say "Downloading the GBackup agent from $BASE_URL"
+TMP_BIN="$(mktemp /tmp/gbackup-agent.XXXXXX)"
+curl -fsSL -m 180 --cacert "$CA_FILE" -o "$TMP_BIN" "$BASE_URL/install/agent" \
+  || fail "could not download the agent binary" "check that $BASE_URL is reachable from this server"
+chmod 755 "$TMP_BIN"
+install -d -m 700 "$CONFIG_DIR"
+install -m 755 "$TMP_BIN" "$BIN_PATH.new" && mv -f "$BIN_PATH.new" "$BIN_PATH"
+rm -f "$TMP_BIN"
+install -m 644 "$CA_FILE" "$CONFIG_DIR/hub-ca.crt"
+say "Installed $BIN_PATH"
+
+# ---- configuration ---------------------------------------------------------
+STEP="config"
+KEEP_CONFIG=0
+if [ "$FORCE" = "0" ] && [ -f "$CONFIG_FILE" ] && python3 - "$CONFIG_FILE" <<'PY' >/dev/null 2>&1
+import json, sys
+c = json.load(open(sys.argv[1]))
+ok = bool(c.get("agent_cert_pem")) and bool(c.get("agent_key_pem")) and not c.get("token")
+sys.exit(0 if ok else 1)
+PY
+then
+  KEEP_CONFIG=1
+fi
+if [ "$KEEP_CONFIG" = "1" ]; then
+  say "Existing enrolled configuration kept ($CONFIG_FILE)"
+  report "$TOKEN" running "service" "agent upgraded; existing enrollment kept"
+else
+  report "$TOKEN" running "config" "writing $CONFIG_FILE"
+  python3 - "$HUB_URL" "$TOKEN" "$CA_FILE" > "$CONFIG_FILE" <<'PY'
+import json, sys
+hub, tok, caf = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(caf) as fh:
+    ca = fh.read()
+print(json.dumps({"hub_url": hub, "token": tok, "ca_cert_pem": ca, "poll_seconds": 10}, indent=2))
+PY
+  chmod 600 "$CONFIG_FILE"
+  say "Wrote $CONFIG_FILE (hub $HUB_URL)"
+fi
+
+# ---- systemd service -------------------------------------------------------
+STEP="service"
+cat > "$UNIT_PATH" <<'UNIT'
+[Unit]
+Description=GBackup Backuply agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/gbackup-agent --config /etc/gbackup/agent.json
+EnvironmentFile=-/etc/gbackup/agent.env
+Restart=always
+RestartSec=10
+User=root
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable gbackup-agent >/dev/null 2>&1 || true
+systemctl restart gbackup-agent || fail "systemd could not start gbackup-agent" "run: journalctl -u gbackup-agent -n 80"
+
+STEP="enroll"
+if [ "$KEEP_CONFIG" = "0" ]; then
+  # The agent exchanges the one-time token for a client certificate and writes
+  # the certificate into the config, removing the token. Wait for that.
+  ENROLLED=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    sleep 1
+    if [ -f "$CONFIG_FILE" ] && ! grep -q '"token"' "$CONFIG_FILE" 2>/dev/null; then
+      ENROLLED=1
+      break
+    fi
+    if ! systemctl is-active --quiet gbackup-agent 2>/dev/null; then
+      # Give systemd's RestartSec a moment, then check the log for the reason.
+      sleep 3
+      if ! systemctl is-active --quiet gbackup-agent 2>/dev/null; then
+        break
+      fi
+    fi
+  done
+  if [ "$ENROLLED" != "1" ]; then
+    journalctl -u gbackup-agent -n 15 --no-pager 2>/dev/null || true
+    if [ -f "$CONFIG_FILE" ] && grep -q '"token"' "$CONFIG_FILE" 2>/dev/null; then
+      HINT="the token is expired or already used — generate a new install command in the dashboard and re-run"
+    else
+      HINT="check the hub URL $HUB_URL is reachable from this server, then: journalctl -u gbackup-agent -n 80"
+    fi
+    fail "agent did not finish enrolling" "$HINT"
+  fi
+fi
+sleep 2
+systemctl is-active --quiet gbackup-agent \
+  || { journalctl -u gbackup-agent -n 20 --no-pager 2>/dev/null || true; fail "gbackup-agent service is not running" "check: journalctl -u gbackup-agent -n 80"; }
+
+report "$TOKEN" installed "done" "agent installed and running"
+say "GBackup agent installed and running. The dashboard shows this server Online within seconds."

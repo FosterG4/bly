@@ -14,7 +14,7 @@ import (
 
 // Executor runs verified commands through the Backuply adapter.
 type Executor struct {
-	adapter backuply.Adapter
+	adapter  backuply.Adapter
 	serverID string
 }
 
