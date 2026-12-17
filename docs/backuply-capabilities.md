@@ -82,7 +82,7 @@ Details from per-command `-h` (verified flags):
 | Refresh, refresh license, update Backuply, repair | `--refresh-license`, `--update`, `--repair` | refresh/update wired ✅ earlier; `--repair` ❓ verify |
 | Users list (+last backup, count) | `act=users` + `--list_accounts` | ✅ read |
 | Backup Jobs list | `act=backup` | ✅ |
-| Job create / edit | `act=add_backup` via command `save_job` (hub `sanitizeJobSpec` validates allowlisted fields/patterns; agent `ApplyJob` edits existing by name) | ✅ adapter + live; dashboard **Jobs → New job / Edit / Clone** (JobDialog) wired 2026-12-18 |
+| Job create / edit | `act=add_backup` via command `save_job` (hub `sanitizeJobSpec` validates allowlisted fields/patterns; agent `ApplyJob` edits existing by name) | ✅ live 2026-12-18 from the dashboard dialog: **New job** `GB UI Test` created (WHM `act=backup` shows it; cron line `0 0 * * 0 … --schedule_type=custom --schedule_id=2vOBrnDw` added to `/etc/cron.d/backuply_admin_autobackups`) — note 1.3.8 stored `schedule_type=custom` with the cron `0 0 * * 0` even though `schedule_type=weekly`+fields were sent (same timing); **Edit** (cron `0 0 * * 0` → `0 1 * * 0`) → command succeeded `job "GB UI Test" updated (key 2)`; **Delete** (`delete_job` create+confirm) → succeeded `job "GB UI Test" deleted (key 2)`; baseline two jobs and two cron lines restored. Clone button prefills create dialog (round-trip of exotic fields unverified). |
 | Job enable / disable | `act=backup update_status=1` | ✅ |
 | Job delete | `act=backup remove_schedule=1 delete_record=<key>` | ✅ |
 | Job clone | read job + `add_backup` with new name | ◑ dashboard Clone prefills the JobDialog from the job spec with a new name (create path); full field round-trip for exotic fields (account filters, custom types) unverified |
@@ -129,6 +129,8 @@ Details from per-command `-h` (verified flags):
 8. **Plugin files are ionCube-encoded** — no source reading; everything must come from docs, `-h` output and live probes.
 
 ## 6. Verified evidence log (newest first)
+
+- 2026-12-18 (WHM test host, live dashboard flow): Jobs → **New job** (`GB UI Test`, local `/backup`, full, compressed, weekly 00:00) → `save_job` succeeded; WHM listed the job and added cron line `0 0 * * 0 … --schedule_type=custom … --schedule_id=2vOBrnDw`. Jobs → **Edit** prefill `{name: GB UI Test, path: /backup, dest: -1, sched: custom, cron: 0 0 * * 0}` → changed cron to `0 1 * * 0` → `save_job` succeeded (`job "GB UI Test" updated (key 2)`). Cleanup via API create `delete_job` (`awaiting_confirm`) + `POST /api/v1/commands/{id}/confirm` 200 → succeeded (`job "GB UI Test" deleted (key 2)`); WHM final: `Job 1 test`/`Job 2 test` enabled, 2 cron lines (`5vEn2kLV`, `WOQLEMfK`).
 
 - 2026-12-18 (WHM test host, read-only monitoring probe for Goal 2): host 4 cores KVM, 8 GB RAM; `/proc/stat` 4 cpu lines, `/proc/loadavg`, `/proc/meminfo` (available 6.8 GB), `/proc/diskstats` (`sda` 159.5G QEMU, `sdb` 512M), `/proc/net/dev` (`eth0`), `iostat -d -k` present `/usr/bin/iostat`, `smartctl` `/usr/sbin/smartctl`, `/proc/mdstat` no arrays, `lsblk -dno NAME,SIZE,ROTA,MODEL` (ROTA 0 on both), `systemd-detect-virt` = kvm; services `systemctl is-active`: httpd, mysqld, mariadb, cpanel, dovecot, exim, crond, sshd active; lsws, nginx, postgresql, postfix, named, pure-ftpd, proftpd inactive; 41 running service units; `ps -eo pid,pcpu,pmem,rss,comm` works.
 
