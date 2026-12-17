@@ -156,7 +156,7 @@ paths:
       summary: Register server (admin)
       requestBody:
         content: { application/json: { schema: { $ref: '#/components/schemas/ServerInput' } } }
-      responses: { '201': { description: Created }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+      responses: { '201': { description: 'Created: {server, install} where install is the one-time install command', content: { application/json: { schema: { type: object, properties: { server: { $ref: '#/components/schemas/Server' }, install: { $ref: '#/components/schemas/InstallCommand' } } } } } }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
   /servers/{id}:
     get:
       summary: Server detail with desired jobs, drift, runs, commands
@@ -185,6 +185,22 @@ paths:
       summary: Delete server (admin)
       parameters: [ { $ref: '#/components/parameters/ID' } ]
       responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '404': { $ref: '#/components/responses/Error' } }
+  /servers/{id}/install-token:
+    post:
+      summary: Create a one-time install command for a server (admin); invalidates any previous unused token
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses:
+        '200':
+          description: Install command
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  install: { $ref: '#/components/schemas/InstallCommand' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /servers/{id}/bundle:
     post:
       summary: Issue agent bundle (admin). Contains a private key; returned once with Cache-Control no-store.
@@ -398,6 +414,12 @@ components:
         adapter_mode: { type: string }
         capabilities: { type: array, items: { type: string } }
         inventory: { type: object, additionalProperties: true }
+        tags: { type: array, items: { type: string } }
+        notes: { type: string }
+        panel_hint: { type: string }
+        install_status: { type: string, enum: ['', waiting, running, failed, installed, enrolled] }
+        install_message: { type: string }
+        install_step_at: { type: [string, 'null'], format: date-time }
         backuply_version: { type: string }
         panel: { type: string }
         panel_version: { type: string }
@@ -421,12 +443,24 @@ components:
         heartbeat_age_sec: { type: integer }
     ServerInput:
       type: object
-      required: [name, client_id]
+      required: [name]
       properties:
         name: { type: string }
-        client_id: { type: string }
+        client_id: { type: string, description: optional; defaults to the built-in Default client }
         group_id: { type: string }
         hostname: { type: string }
+        panel: { type: string, enum: [auto, cpanel, directadmin, webuzo] }
+        tags: { type: array, items: { type: string } }
+        notes: { type: string }
+    InstallCommand:
+      type: object
+      properties:
+        server_id: { type: string, format: uuid }
+        token: { type: string, description: one-time enrollment token (single use, expires) }
+        command: { type: string, description: 'curl -fsSL <base>/install.sh | sudo bash -s -- --token=...' }
+        uninstall_command: { type: string }
+        local_uninstall_command: { type: string, description: 'sudo gbackup-agent-uninstall (helper installed on the server)' }
+        expires_at: { type: string, format: date-time }
     AgentBundle:
       type: object
       properties:

@@ -89,6 +89,59 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+  /install.sh:
+    get:
+      operationId: installScript
+      summary: Public installer script (rendered by the hub with hub URL and CA embedded)
+      responses:
+        '200':
+          description: bash installer; run with --token=<one-time-token> or --uninstall
+          content:
+            text/x-shellscript:
+              schema: { type: string }
+  /install/agent:
+    get:
+      operationId: installAgent
+      summary: Public Linux/amd64 agent binary served from the hub image (GBACKUP_AGENT_BINARY)
+      responses:
+        '200':
+          description: Agent binary
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { description: Agent binary not configured on this hub }
+  /agent/v1/enroll:
+    post:
+      operationId: enroll
+      summary: Exchange a one-time install token for an mTLS client certificate
+      security:
+        - AgentToken: []
+      responses:
+        '200':
+          description: Enrollment result; the token is consumed and any previous certificate serial is revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollResponse' }
+        '401': { description: Unknown install token }
+        '403': { description: Server disabled }
+        '409': { description: Install token already used }
+        '410': { description: Install token expired }
+  /agent/v1/install-report:
+    post:
+      operationId: installReport
+      summary: Best-effort installer progress shown on the server page (allowed before and after the token is used)
+      security:
+        - AgentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InstallReport' }
+      responses:
+        '200': { description: Recorded }
+        '400': { description: Invalid JSON }
+        '401': { description: Unknown install token }
+        '410': { description: Install token expired }
 components:
   securitySchemes:
     AgentCert:
@@ -98,8 +151,24 @@ components:
       type: apiKey
       in: header
       name: X-Agent-Token
-      description: One-time enrollment token (revocable by re-issuing the bundle)
+      description: One-time enrollment token (install-token or legacy bundle token); expires, single use
   schemas:
+    EnrollResponse:
+      type: object
+      required: [server_id, server_name, agent_cert_pem, agent_key_pem, hub_public_key]
+      properties:
+        server_id: { type: string, format: uuid }
+        server_name: { type: string }
+        agent_cert_pem: { type: string }
+        agent_key_pem: { type: string }
+        hub_public_key: { type: string }
+        protocol_version: { type: string }
+    InstallReport:
+      type: object
+      properties:
+        status: { type: string, enum: [running, failed, installed] }
+        step: { type: string }
+        message: { type: string }
     SyncRequest:
       type: object
       required: [protocol_version, agent_version, report]
