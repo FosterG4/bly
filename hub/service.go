@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -749,6 +750,9 @@ type CommandInput struct {
 	ServerID       string         `json:"server_id,omitempty"`
 	DestinationID  string         `json:"destination_id,omitempty"`
 	Destination    map[string]any `json:"destination,omitempty"`
+	Name           string         `json:"name,omitempty"`
+	BackupLocation string         `json:"backup_location,omitempty"`
+	DiskLimit      string         `json:"disk_limit_percent,omitempty"`
 }
 
 // restartableServices is the allowlist for restart_service (hub side). The
@@ -838,6 +842,30 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 		if f := strings.TrimSpace(in.Filename); f != "" {
 			args["filename"] = f
 		}
+	case proto.CmdCloneDestination:
+		src := strings.TrimSpace(in.DestinationID)
+		if !downloadServerIDRe.MatchString(src) || strings.HasPrefix(src, "-") || src == "0" {
+			return Command{}, errBadRequest("validation", "destination_id must be the existing cloud destination id for clone_destination")
+		}
+		name := strings.TrimSpace(in.Name)
+		if !hubDestNameRe.MatchString(name) {
+			return Command{}, errBadRequest("validation", "name is invalid for clone_destination")
+		}
+		loc := strings.TrimSpace(in.BackupLocation)
+		if !hubDestPathRe.MatchString(loc) || strings.Contains(loc, "..") {
+			return Command{}, errBadRequest("validation", "backup_location must be an absolute path without '..'")
+		}
+		lim := strings.TrimSpace(in.DiskLimit)
+		if lim == "" {
+			lim = "95"
+		}
+		if n, err := strconv.Atoi(lim); err != nil || n < 1 || n > 100 {
+			return Command{}, errBadRequest("validation", "disk_limit_percent must be 1-100")
+		}
+		args["source_destination_id"] = src
+		args["name"] = name
+		args["backup_location"] = loc
+		args["disk_limit_percent"] = lim
 	case proto.CmdAddDestination:
 		clean, err := sanitizeDestinationSpec(in.Destination)
 		if err != nil {

@@ -198,7 +198,7 @@ func needsFreshReport(typ string) bool {
 	switch typ {
 	case proto.CmdBackupNow, proto.CmdApplyTemplate, proto.CmdEnableJob,
 		proto.CmdDisableJob, proto.CmdDeleteJob, proto.CmdUpdate, proto.CmdSettingsUpdate,
-		proto.CmdAddDestination, proto.CmdDeleteDestination:
+		proto.CmdAddDestination, proto.CmdDeleteDestination, proto.CmdCloneDestination:
 		return true
 	}
 	return false

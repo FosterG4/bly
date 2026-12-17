@@ -1835,7 +1835,7 @@ export function ServerDetail({ id }: { id: string }) {
         mode={jobDialog.mode}
       />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
-      <AddDestinationDialog open={addDestOpen} onOpenChange={setAddDestOpen} serverId={s.id} serverName={s.name} />
+      <AddDestinationDialog open={addDestOpen} onOpenChange={setAddDestOpen} serverId={s.id} serverName={s.name} destinations={s.destinations} />
       <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
       <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />
       <ConfirmActionDialog

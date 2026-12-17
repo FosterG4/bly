@@ -16,11 +16,13 @@ export function AddDestinationDialog({
   onOpenChange,
   serverId,
   serverName,
+  destinations = [],
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   serverId: string;
   serverName: string;
+  destinations?: { id: string; name: string; type?: string }[];
 }) {
   const qc = useQueryClient();
   const [name, setName] = React.useState('');
@@ -39,6 +41,7 @@ export function AddDestinationDialog({
   const [awsSecret, setAwsSecret] = React.useState('');
   const [path, setPath] = React.useState('/backup');
   const [limit, setLimit] = React.useState('95');
+  const [sourceId, setSourceId] = React.useState('new');
   const [error, setError] = React.useState('');
 
   React.useEffect(() => {
@@ -59,9 +62,28 @@ export function AddDestinationDialog({
       setAwsSecret('');
       setPath('/backup');
       setLimit('95');
+      setSourceId('new');
       setError('');
     }
   }, [open]);
+
+  const cloud = destinations.filter((d) => d.id !== '-1' && ['gdrive', 'dropbox', 'onedrive', 'softaws'].includes(d.type || ''));
+  const clone = useMutation({
+    mutationFn: () =>
+      api.createCommand(serverId, {
+        type: 'clone_destination',
+        destination_id: sourceId,
+        name: name.trim(),
+        backup_location: path.trim(),
+        disk_limit_percent: limit.trim(),
+      }),
+    onSuccess: () => {
+      toast.success(`Cloning Backuply connection into "${name.trim()}" — the agent will create it in Backuply and report back on the Commands tab.`);
+      void qc.invalidateQueries({ queryKey: ['commands'] });
+      onOpenChange(false);
+    },
+    onError: (e) => setError(e instanceof ApiError ? e.message : 'Could not queue the clone command'),
+  });
 
   const create = useMutation({
     mutationFn: () =>
@@ -102,6 +124,13 @@ export function AddDestinationDialog({
   const submit = () => {
     setError('');
     if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}$/.test(name.trim())) return setError('Name is required (letters, digits, spaces, . _ -)');
+    if (sourceId !== 'new') {
+      if (!path.trim().startsWith('/')) return setError('Backup location must be absolute (start with /)');
+      const n2 = Number(limit);
+      if (!/^\d+$/.test(limit.trim()) || n2 < 1 || n2 > 100) return setError('Disk limit must be 1-100');
+      clone.mutate();
+      return;
+    }
     if (type === 'softaws') {
       if (!awsRegion.trim() || !awsBucket.trim() || !awsKey.trim() || !awsSecret) return setError('Region, bucket, access key and secret key are required for S3');
     } else {
@@ -124,10 +153,31 @@ export function AddDestinationDialog({
       <DialogContent title="Add backup server" description={`Creates a remote storage server in Backuply on ${serverName}. Credentials are sent encrypted to the agent and are never stored or shown again.`}>
         <div className="space-y-3">
           {error && <Notice tone="err">{error}</Notice>}
+          {cloud.length > 0 && (
+            <div>
+              <Label htmlFor="dest-source">Source connection</Label>
+              <Select id="dest-source" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+                <option value="new">New connection (FTP / SFTP / SSH / S3)</option>
+                {cloud.map((d) => (
+                  <option key={d.id} value={d.id}>Reuse Backuply connection: {d.name} ({d.type})</option>
+                ))}
+              </Select>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Reusing a cloud connection takes its stored token from Backuply itself — no OAuth needed and credentials never leave the server.
+              </p>
+            </div>
+          )}
+          {sourceId !== 'new' && (
+            <Notice tone="info">
+              Creates a new Backuply destination with the same Google Drive / Dropbox / OneDrive connection as the selected one; only the name, folder path and disk limit change.
+            </Notice>
+          )}
           <div>
             <Label htmlFor="dest-name">Name</Label>
             <Input id="dest-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Backup FTP" />
           </div>
+          {sourceId === 'new' && (
+          <>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="dest-type">Protocol</Label>
@@ -223,6 +273,8 @@ export function AddDestinationDialog({
                 </div>
               )}
             </>
+          )}
+          </>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
