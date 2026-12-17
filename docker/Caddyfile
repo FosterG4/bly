@@ -20,7 +20,7 @@
 	handle @install {
 		reverse_proxy hub:8443 {
 			transport http {
-				tls_trusted_ca_cert_file /certs/hub-ca.crt
+				tls_trusted_ca_certs /certs/hub-ca.crt
 				tls_server_name hub
 			}
 		}
