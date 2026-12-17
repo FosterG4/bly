@@ -282,9 +282,6 @@ export interface CommandInput {
   server_id?: string;
   destination_id?: string;
   destination?: Record<string, unknown>;
-  name?: string;
-  backup_location?: string;
-  disk_limit_percent?: string;
 }
 
 export interface Run {

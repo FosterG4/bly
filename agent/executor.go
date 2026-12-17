@@ -123,24 +123,6 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		res.Status = "succeeded"
 		return res
 
-	case proto.CmdCloneDestination:
-		src := fmt.Sprint(args["source_destination_id"])
-		name := fmt.Sprint(args["name"])
-		loc := fmt.Sprint(args["backup_location"])
-		lim := fmt.Sprint(args["disk_limit_percent"])
-		if lim == "<nil>" {
-			lim = ""
-		}
-		out, cerr := e.adapter.CloneDestination(ctx, src, name, loc, lim)
-		res.FinishedAt = time.Now().UTC()
-		if cerr != nil {
-			res.Error = cerr.Error()
-			return res
-		}
-		res.Status = "succeeded"
-		res.Output = out
-		return res
-
 	case proto.CmdAddDestination:
 		spec, _ := args["destination"].(map[string]any)
 		if spec == nil {
