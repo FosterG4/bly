@@ -168,7 +168,7 @@ TOK1=$(echo "$ADD" | jget 'd["install"]["token"]')
 TOK2=$(api -X POST $J -d '{}' $H/api/v1/servers/$T1S/install-token | jget 'd["install"]["token"]')
 is "install token plaintext never stored" "$(q "select count(*) from install_tokens where token_hash in ('$TOK1','$TOK2')")" 0
 is "install token stored hashed" "$(q "select count(*) from install_tokens where token_hash=encode(sha256(convert_to('$TOK2','UTF8')),'hex')")" 1
-is "reissue revoked previous install token 401" "$(code -H "X-Agent-Token: $TOK1" -X POST $J -d '{}' $H/agent/v1/enroll)" 401
+is "reissue revoked previous install token 410" "$(code -H "X-Agent-Token: $TOK1" -X POST $J -d '{}' $H/agent/v1/enroll)" 410
 is "enroll unknown token 401" "$(code -H 'X-Agent-Token: nope' -X POST $J -d '{}' $H/agent/v1/enroll)" 401
 is "enroll missing token 401" "$(code -X POST $J -d '{}' $H/agent/v1/enroll)" 401
 ENR=$(curl -sk -D "$W/enr.h" -H "X-Agent-Token: $TOK2" -X POST $J -d '{}' $H/agent/v1/enroll)
@@ -192,7 +192,7 @@ for ext, key in ((".crt", "agent_cert_pem"), (".key", "agent_key_pem")):
 PY
 is "enrolled certificate syncs" "$(sync "$W/enr")" 200
 is "install.sh uninstall path exists" "$(curl -sk $H/install.sh | grep -c -- '--uninstall) MODE="uninstall"')" 1
-is "installer writes local uninstall helper" "$(curl -sk $H/install.sh | grep -c '/usr/local/bin/gbackup-agent-uninstall')" 1
+is "installer writes local uninstall helper" "$(curl -sk $H/install.sh | grep -q 'cat > /usr/local/bin/gbackup-agent-uninstall' && echo present)" present
 q "delete from servers where name in ('addsrv','tok1')" >/dev/null
 
 # ---- commands: confirmation flow, expiry, agent execution ----
