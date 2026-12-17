@@ -12,6 +12,14 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /api/v1/downloads/{id}:
+    get:
+      summary: Download a backup archive prepared by a succeeded download_backup command (admin; spooled on the hub, expires)
+      responses:
+        '200':
+          description: archive attachment (application/gzip)
+        '404':
+          description: not available or expired
   /api/v1/incidents:
     get:
       summary: Incidents history (state=open|acknowledged|resolved|all, optional server_id)
