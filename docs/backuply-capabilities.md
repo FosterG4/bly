@@ -17,7 +17,7 @@ panel URL with an API key; a WHM session is needed on cPanel).
 
 | `act=` | Params (from `-h`) | Status |
 |---|---|---|
-| `backup` | none — returns `list_autobackup_crons`, `backup_servers`, `account_filters` | ✅ read. Extras used live: `update_status=1` (enable/disable job), `remove_schedule=1 delete_record=<record key>` (delete job). Job fields returned: `backup_contains, backup_method, backup_name, backup_scheme, backup_server, hour, local_backup_path, max_bg_process, minute, retry_limit, schedule_id, schedule_status, selected_users, skip_softaculous, slug, tech, type, weekly_schedule`. `backup_servers` includes credentials — never log or return it raw. |
+| `backup` | none — returns `list_autobackup_crons`, `backup_servers`, `account_filters` | ✅ read (`list_autobackup_crons` is a **list** of records on 1.3.8; the adapter accepts list or dict). Extras used live: `update_status=1` (enable/disable job), `remove_schedule=1 delete_record=<record key>` (delete job). Job fields returned: `backup_contains, backup_method, backup_name, backup_scheme, backup_server, hour, local_backup_path, max_bg_process, minute, retry_limit, schedule_id, schedule_status, selected_users, skip_softaculous, slug, tech, type, weekly_schedule`. `backup_servers` includes credentials — never log or return it raw. |
 | `add_backup` | `schedule_backup=1, backup_name, type (full/custom), backup_method, backup_server, backup_contains (list), exclude_files, local_path, all_users=1, account_filters, auto_backup_limit, backup_scheme=1, hrs, mins, daily=1, daily_days, daily_rotation, weekly=1, weekly_days, weekly_rotation, monthly=1, monthly_days, monthly_rotation` | ✅ create/edit verified live (existing adapter `ApplyJob`). Custom cron is passed via `cron`/`cron*` fields in the adapter — re-verify exact params for the master-console form before changing. |
 | `backup_servers` | none — returns `backup_servers` (dict keyed by id) + `protocols` | ✅ list verified. Fields per server: `name, type, auth_type, backup_location, disk_limit_percent` (+ credentials — never return). Types (protocols): `ssh, softaws, ftp, sftp, dropbox, gdrive, onedrive` (7). Local (`-1`) is not in this map. |
 | `add_backup_server` | `add_backup_server=1, name, type (softaws/ssh/ftp), backup_location, aws_endpoint, aws_region, aws_bucketname, aws_accessKey, aws_secretKey, username, hostname, password, port` | 📄 add/edit documented. **Test connection** and **delete** have no listed CLI action — ❓ (UI has them). |
@@ -47,7 +47,7 @@ Details from per-command `-h` (verified flags):
 
 | Command | Usage / options | Status |
 |---|---|---|
-| `--backup` | `--user --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_method=compressed\|incremental_rsync\|incremental_restic\|incremental_borg] [--backup_server=ID] [--backup_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--notes=BASE64] [--skip_softaculous_backup] [--exclude_files] [--remote_backup=1] [--rotation_limit] [--schedule_id] [--schedule_type] [--master_task] [--auto=1]` | ✅ full/compressed/local verified; `--schedule_id`/`--auto=1` look like the cron's "run job now" path — ❓ verify for "Run now" on a job. |
+| `--backup` | `--user --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_method=compressed\|incremental_rsync\|incremental_restic\|incremental_borg] [--backup_server=ID] [--backup_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--notes=BASE64] [--skip_softaculous_backup] [--exclude_files] [--remote_backup=1] [--rotation_limit] [--schedule_id] [--schedule_type] [--master_task] [--auto=1]` | ✅ full/compressed/local verified; ✅ **run job now verified** (2026-12-18): `backuply --backup --user=USER --type=full --admin_backup=1 --schedule_id=<schedule_id> --schedule_type=weekly --auto=1` → rc 0, log "Full Backup process completed for the account …", new archive in `/backup` (one invocation per user; job fields `type`, `selected_users` decide user/type). |
 | `--restore` | `--user --filename --type=full\|home\|databases\|mail\|data\|custom --admin_backup=1 [--backup_server] [--backup_method] [--restore_contains=panel_conf,home,databases,db_users,mail,ftp,cron,domain,certificates] [--local_backup_path] [--delete_existing] [--user_created] [--no_domain_conf] [--no_domain_dns] [--remote_restore=1] [--sel_restore=PATH(json)] [--master_task] [--initiator=root]` | ✅ full local compressed verified live (must print `Restore process completed`). Selective (`--sel_restore`), `--restore_contains`, remote restore ❓. |
 | `--download` | `--user --filename --sel_download=PATH(json selection) [--admin_download=1] [--taskID=ID]` | Usage line requires `--sel_download=PATH` (a file, not inline JSON). Archive location/stream still ❓ — probe before the Download feature. Related: `--clear_old_downloads`, `/var/backuply/selection_download/`. |
 | `--directory_backup` / `--directory_restore` | admin-only `type=directories`, paths/excludes, method/tech, server, restore via `--sel_restore` | 📄 separate "directories" backup type stored in `backup_directories.json`. ❓ not yet in scope of screens. |
@@ -86,7 +86,7 @@ Details from per-command `-h` (verified flags):
 | Job enable / disable | `act=backup update_status=1` | ✅ |
 | Job delete | `act=backup remove_schedule=1 delete_record=<key>` | ✅ |
 | Job clone | read job + `add_backup` with new name | ❓ verify all fields round-trip |
-| Job run now | `--backup --schedule_id=ID --auto=1`? | ❓ verify |
+| Job run now | `--backup --user=U --type=T --admin_backup=1 --schedule_id=ID --schedule_type=TYPE --auto=1` | ✅ verified live (per user) |
 | Backup servers list + types | `act=backup_servers` (+ `protocols`) | ✅ list, ✅ 7 types |
 | Destination add / edit | `act=add_backup_server` | 📄 not executed live yet |
 | Destination **test connection** | UI button; not in `--api -h` | ❓ no documented CLI action — probe HTTP Admin API / report if none |
@@ -114,7 +114,7 @@ Details from per-command `-h` (verified flags):
    them. → Operator decision: (a) leave these out/disabled with a clear note, or (b) approve probing the panel AJAX
    endpoints (do not write Backuply's DB directly).
 2. **Download mechanics:** `--sel_download=PATH` is mandatory per usage; archive output location/stream still ❓.
-3. **Run job now:** confirm the cron-equivalent invocation (`--backup --schedule_id=… --auto=1` or a per-job trigger).
+3. ~~Run job now~~ **resolved**: `--backup --user=U --type=T --admin_backup=1 --schedule_id=<id> --schedule_type=<daily|weekly|monthly|hourly> --auto=1` verified (rc 0, "Full Backup process completed", new archive). Needs one call per selected user.
 4. **Selective restore:** verify `--type`/`--restore_contains`/`--sel_restore` on the test account per section 4.4.
 5. ~~Settings read~~ **resolved**: `--api act=settings` and `--api act=email` without params return current settings
    (see §1); the agent collects them (allowlisted, secrets dropped) and the dashboard Settings tab shows them.
@@ -129,6 +129,8 @@ Details from per-command `-h` (verified flags):
 8. **Plugin files are ionCube-encoded** — no source reading; everything must come from docs, `-h` output and live probes.
 
 ## 6. Verified evidence log (newest first)
+
+- 2026-12-18 (WHM test host): `act=backup` → `list_autobackup_crons` is a list (`Job 1 test` schedule_id `5vEn2kLV`, `Job 2 test` `WOQLEMfK`, both `type=full`, `selected_users=all`, weekly `00 00 * * 0`). Run-now probe: `backuply --backup --user=betatestgdev --type=full --admin_backup=1 --schedule_id=5vEn2kLV --schedule_type=weekly --auto=1` → rc 0, `Full Backup process completed for the account betatestgdev`, new archive `/backup/betatestgdev_backup_full_2026-12-18_02-33-54.tar.gz`. `selection_download/` and `selection_restore/` were empty (no sample `--sel_download` JSON yet).
 
 - 2026-12-18 (WHM test host, settings write probe — nothing changed): `--api act=settings editsettings=1 soft_email=…`
   → `{"error":{"invalid_path":"Please enter valid retention period !"}}`; same with

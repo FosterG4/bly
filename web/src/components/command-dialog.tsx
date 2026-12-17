@@ -34,6 +34,7 @@ export function CommandDialog({
   serverName,
   defaultType,
   defaultUser,
+  defaultFilename,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -41,6 +42,7 @@ export function CommandDialog({
   serverName: string;
   defaultType?: string;
   defaultUser?: string;
+  defaultFilename?: string;
 }) {
   const { me } = useAuth();
   const qc = useQueryClient();
@@ -51,7 +53,7 @@ export function CommandDialog({
   );
   const [type, setType] = React.useState(defaultType && available.includes(defaultType) ? defaultType : available[0] ?? 'backup_now');
   const [user, setUser] = React.useState(defaultUser ?? '');
-  const [filename, setFilename] = React.useState('');
+  const [filename, setFilename] = React.useState(defaultFilename ?? '');
   const [jobName, setJobName] = React.useState('');
   const [templateId, setTemplateId] = React.useState('');
   const [softEmail, setSoftEmail] = React.useState('');
@@ -62,9 +64,10 @@ export function CommandDialog({
     if (open) {
       setType(defaultType && available.includes(defaultType) ? defaultType : available[0] ?? 'backup_now');
       setUser(defaultUser ?? '');
+      setFilename(defaultFilename ?? '');
       setError('');
     }
-  }, [open, defaultType, defaultUser, available]);
+  }, [open, defaultType, defaultUser, defaultFilename, available]);
 
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api.templates(), enabled: open && type === 'apply_template' });
 

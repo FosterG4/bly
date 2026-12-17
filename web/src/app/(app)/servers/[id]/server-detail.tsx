@@ -36,7 +36,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'users', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
+const TABS = ['overview', 'users', 'backups', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
 
 // Human labels for the Backuply settings reported by the agent (act=settings /
 // act=email). Keys are the Backuply field names; secrets are never collected.
@@ -69,6 +69,125 @@ type Tab = (typeof TABS)[number];
 
 function taskWhen(v: string): string {
   return /^\d{4}-\d{2}-\d{2}T/.test(v) ? fmtDate(v) : v;
+}
+
+function BackupsTab({
+  server,
+  canRestore,
+  onRestore,
+}: {
+  server: Server;
+  canRestore: boolean;
+  onRestore: (user: string, filename: string) => void;
+}) {
+  const [user, setUser] = React.useState('');
+  const [kind, setKind] = React.useState('');
+  const [query, setQuery] = React.useState('');
+  const q = query.trim().toLowerCase();
+  const rps = React.useMemo(
+    () =>
+      [...server.restore_points]
+        .filter((r) => (!user || r.user === user) && (!kind || (r.type ?? '') === kind) && (!q || r.filename.toLowerCase().includes(q)))
+        .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? '') || b.filename.localeCompare(a.filename)),
+    [server.restore_points, user, kind, q],
+  );
+  const users = Array.from(new Set(server.restore_points.map((r) => r.user))).sort();
+  const kinds = Array.from(new Set(server.restore_points.map((r) => r.type ?? '').filter(Boolean))).sort();
+
+  if (server.restore_points.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-4">
+          <EmptyState
+            title={server.last_seen_at ? 'No restore points reported' : 'Waiting for the agent'}
+            description={
+              server.last_seen_at
+                ? 'Backuply has no backups for local accounts yet (backuply --list_accounts --json).'
+                : 'Restore points appear after the first sync from the agent.'
+            }
+          />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Backups</CardTitle>
+        <CardDescription>
+          Restore points for local accounts from <code>backuply --list_accounts --user=U --json</code> ({server.restore_points.length}{' '}
+          reported). Restore asks for the username confirmation before it runs.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[150px]">
+            <Label htmlFor="bk-user">User</Label>
+            <Select id="bk-user" value={user} onChange={(e) => setUser(e.target.value)}>
+              <option value="">All users</option>
+              {users.map((u) => (
+                <option key={u} value={u}>{u}</option>
+              ))}
+            </Select>
+          </div>
+          <div className="min-w-[130px]">
+            <Label htmlFor="bk-kind">Type</Label>
+            <Select id="bk-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">Any type</option>
+              {kinds.map((k) => (
+                <option key={k} value={k}>{k}</option>
+              ))}
+            </Select>
+          </div>
+          <div className="min-w-[200px] flex-1">
+            <Label htmlFor="bk-q">Search filename</Label>
+            <Input id="bk-q" placeholder="backup filename…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          </div>
+        </div>
+        {rps.length === 0 ? (
+          <p className="py-4 text-center text-sm text-muted-foreground">No restore points match the filters.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <th className="px-3 py-2 font-medium">User</th>
+                  <th className="px-3 py-2 font-medium">File</th>
+                  <th className="px-3 py-2 font-medium">Type</th>
+                  <th className="px-3 py-2 font-medium">Method</th>
+                  <th className="px-3 py-2 font-medium">Date</th>
+                  <th className="px-3 py-2 font-medium">Size</th>
+                  <th className="px-3 py-2 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rps.map((r) => (
+                  <tr key={`${r.user}/${r.filename}`} className="border-b border-border last:border-0">
+                    <td className="px-3 py-2 font-medium">{r.user}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] break-all">{r.filename}</td>
+                    <td className="px-3 py-2">{r.type || '—'}</td>
+                    <td className="px-3 py-2">{r.backup_method || '—'}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[12px]">{r.date || '—'}</td>
+                    <td className="px-3 py-2 whitespace-nowrap tabular">{r.size_human || (r.size ? fmtBytes(r.size) : '—')}</td>
+                    <td className="px-3 py-2">
+                      {canRestore ? (
+                        <Button size="sm" variant="outline" onClick={() => onRestore(r.user, r.filename)} disabled={!server.last_seen_at}>
+                          Restore
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">admin only</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 function UsersTab({ server, canWrite, onViewBackups }: { server: Server; canWrite: boolean; onViewBackups: () => void }) {
@@ -439,6 +558,7 @@ export function ServerDetail({ id }: { id: string }) {
   const [cmdDialog, setCmdDialog] = React.useState(false);
   const [cmdDefaultType, setCmdDefaultType] = React.useState<string | undefined>(undefined);
   const [cmdDefaultUser, setCmdDefaultUser] = React.useState<string | undefined>(undefined);
+  const [cmdDefaultFilename, setCmdDefaultFilename] = React.useState<string | undefined>(undefined);
   const [bundleDialog, setBundleDialog] = React.useState(false);
   const [editDialog, setEditDialog] = React.useState(false);
   const [deleteDialog, setDeleteDialog] = React.useState(false);
@@ -502,9 +622,10 @@ export function ServerDetail({ id }: { id: string }) {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not generate install command'),
   });
 
-  const openCommand = (type: string, user?: string) => {
+  const openCommand = (type: string, defaults?: { user?: string; filename?: string }) => {
     setCmdDefaultType(type);
-    setCmdDefaultUser(user);
+    setCmdDefaultUser(defaults?.user);
+    setCmdDefaultFilename(defaults?.filename);
     setCmdDialog(true);
   };
 
@@ -627,6 +748,8 @@ export function ServerDetail({ id }: { id: string }) {
           >
             {t === 'users'
                 ? `Users (${s.accounts.length})`
+            : t === 'backups'
+                  ? `Backups (${s.restore_points.length})`
                 : t === 'jobs'
                   ? 'Jobs'
               : t === 'inventory'
@@ -869,6 +992,10 @@ export function ServerDetail({ id }: { id: string }) {
       )}
 
       {tab === 'users' && <UsersTab server={s} canWrite={canOperate} onViewBackups={() => setTab('inventory')} />}
+
+      {tab === 'backups' && (
+        <BackupsTab server={s} canRestore={isAdmin} onRestore={(u, f) => openCommand('restore', { user: u, filename: f })} />
+      )}
 
       {tab === 'jobs' && (
         <Card>
@@ -1340,7 +1467,7 @@ export function ServerDetail({ id }: { id: string }) {
         </DialogContent>
       </Dialog>
 
-      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} />
+      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} defaultFilename={cmdDefaultFilename} />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
       <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
       <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />
