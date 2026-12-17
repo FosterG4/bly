@@ -133,6 +133,8 @@ func fakeExecutor(t *testing.T, calls *[][]string) ExecFunc {
 			return `{"soft_email":"ops@example.test","timezone":"Asia\/Jakarta","off":0,"mail_pass":"MUST-NOT-LEAK"}`, "", nil
 		case joined == "--api act=email":
 			return `{"mail":1,"mail_server":"smtp.example.test","webhook_slack":"https://hooks.example/x","webhook_pushbullet_token":"MUST-NOT-LEAK"}`, "", nil
+		case joined == "--api act=tasks":
+			return `{"num_res":2,"tasks":{"101":{"actid":101,"user":"demo","action":"creating_backup_demo","status_txt":"Completed","progress":100,"started":1797378234,"ended":1797378242,"logs":"ok"},"102":{"action":"restore_demo","status_txt":"Running","progress":50,"started":1797378300}}}`, "", nil
 		case strings.HasPrefix(joined, "--api act=add_backup"):
 			return `{"title":"Admin Panel","done":{"msg":"Backup schedule added succesfully"}}`, "", nil
 		case strings.HasPrefix(joined, "--api act=backup update_status=1"):
@@ -520,6 +522,8 @@ func TestParseJobListUIScheduleShapeAndRemoteServer(t *testing.T) {
 			return `{"soft_email":"ops@example.test","timezone":"UTC"}`, "", nil
 		case "--api act=email":
 			return `{"mail":1}`, "", nil
+		case "--api act=tasks":
+			return `{"num_res":1,"tasks":{"7":{"actid":7,"action":"creating_backup_demo","status_txt":"Completed","progress":100}}}`, "", nil
 		}
 		return "", "", errors.New("unexpected command: " + strings.Join(args, " "))
 	}
@@ -545,5 +549,8 @@ func TestParseJobListUIScheduleShapeAndRemoteServer(t *testing.T) {
 	}
 	if got := fmt.Sprint(rep.Settings["soft_email"]); got != "ops@example.test" {
 		t.Errorf("CollectState settings soft_email = %q", got)
+	}
+	if len(rep.Tasks) != 1 || rep.Tasks[0].ActID != "7" || rep.TasksTotal != 1 {
+		t.Errorf("CollectState tasks = %+v total=%d", rep.Tasks, rep.TasksTotal)
 	}
 }

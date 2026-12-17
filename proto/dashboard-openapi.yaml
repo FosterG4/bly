@@ -421,6 +421,8 @@ components:
         install_message: { type: string }
         install_step_at: { type: [string, 'null'], format: date-time }
         settings: { type: object, additionalProperties: true, description: allowlisted Backuply settings from act=settings/act=email, secrets removed }
+        tasks: { type: array, items: { type: object, additionalProperties: true }, description: Backuply tasks from act=tasks (newest 50, logs truncated) }
+        tasks_total: { type: integer, description: total tasks reported by Backuply (num_res) }
         backuply_version: { type: string }
         panel: { type: string }
         panel_version: { type: string }

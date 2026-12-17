@@ -220,6 +220,14 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 		warn("backuply settings read failed: %v", err)
 	}
 
+	// Backuply tasks (includes cron and panel tasks, not only dashboard commands).
+	if tasks, total, err := r.collectTasks(ctx); err == nil {
+		rep.Tasks = tasks
+		rep.TasksTotal = total
+	} else {
+		warn("backuply tasks read failed: %v", err)
+	}
+
 	// Errors from logs.
 	for _, src := range []string{"error_log.log", "admin_backup.log", "admin_enduser_backup.log"} {
 		path := filepath.Join(r.opts.LogDir, src)

@@ -36,7 +36,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'jobs', 'inventory', 'runs', 'settings', 'commands'] as const;
+const TABS = ['overview', 'jobs', 'inventory', 'tasks', 'runs', 'settings', 'commands'] as const;
 
 // Human labels for the Backuply settings reported by the agent (act=settings /
 // act=email). Keys are the Backuply field names; secrets are never collected.
@@ -403,9 +403,11 @@ export function ServerDetail({ id }: { id: string }) {
               ? 'Jobs'
               : t === 'inventory'
                 ? `Inventory (${s.accounts.length})`
-                : t === 'runs'
-                  ? 'Runs'
-                  : t === 'settings'
+                : t === 'tasks'
+                  ? `Tasks (${s.tasks_total || s.tasks.length})`
+                  : t === 'runs'
+                    ? 'Runs'
+                    : t === 'settings'
                     ? 'Settings'
                     : t === 'commands'
                       ? `Commands (${d.commands.length})`
@@ -844,6 +846,78 @@ export function ServerDetail({ id }: { id: string }) {
                         <td className="px-3 py-2 max-w-[320px] truncate font-mono text-[11px] text-muted-foreground" title={r.message}>{r.message}</td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === 'tasks' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Backuply tasks</CardTitle>
+            <CardDescription>
+              All Backuply tasks from <code>backuply --api act=tasks</code>, including cron and panel tasks (newest{' '}
+              {s.tasks.length} of {s.tasks_total || s.tasks.length}). Refreshes with the server status.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {!s.last_seen_at ? (
+              <EmptyState title="Waiting for the agent" description="Tasks appear after the first sync." />
+            ) : s.tasks.length === 0 ? (
+              <EmptyState title="No tasks reported" description="Backuply has not run any tasks yet, or the agent could not read them." />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">#</th>
+                      <th className="px-3 py-2 font-medium">Action</th>
+                      <th className="px-3 py-2 font-medium">User</th>
+                      <th className="px-3 py-2 font-medium">Status</th>
+                      <th className="px-3 py-2 font-medium">Progress</th>
+                      <th className="px-3 py-2 font-medium">Started</th>
+                      <th className="px-3 py-2 font-medium">Ended</th>
+                      <th className="px-3 py-2 font-medium">Log</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.tasks.map((t) => {
+                      const failed = /fail|error/i.test(t.status_txt ?? '');
+                      const running = /run|process/i.test(t.status_txt ?? '');
+                      return (
+                        <tr key={t.actid} className="border-b border-border align-top last:border-0">
+                          <td className="px-3 py-2 tabular">{t.actid}</td>
+                          <td className="px-3 py-2">
+                            <span className="font-medium">{t.action_txt || t.action || '—'}</span>
+                            {t.action && t.action_txt && (
+                              <p className="font-mono text-[11px] text-muted-foreground">{t.action}</p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">{t.display_user || t.user || '—'}</td>
+                          <td className="px-3 py-2">
+                            <Badge tone={failed ? 'bad' : running ? 'info' : 'ok'}>{t.status_txt || t.status || 'unknown'}</Badge>
+                          </td>
+                          <td className="px-3 py-2 tabular">{t.progress ? `${t.progress}%` : '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-[12px]">{t.started ? fmtDate(t.started) : '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap text-[12px]">{t.ended ? fmtDate(t.ended) : '—'}</td>
+                          <td className="px-3 py-2">
+                            {t.logs ? (
+                              <details className="max-w-[320px]">
+                                <summary className="cursor-pointer text-xs text-muted-foreground">view</summary>
+                                <pre className="mt-1 max-h-56 overflow-auto rounded-[6px] border border-border bg-background p-2 font-mono text-[11px] whitespace-pre-wrap break-words">
+                                  {t.logs}
+                                </pre>
+                              </details>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

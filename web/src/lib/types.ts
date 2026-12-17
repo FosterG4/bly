@@ -117,6 +117,8 @@ export interface Server {
   install_message: string;
   install_step_at: string | null;
   settings: Record<string, string | number | boolean | null>;
+  tasks: BackuplyTask[];
+  tasks_total: number;
   disk: DiskUsage[];
   accounts: InventoryAccount[];
   destinations: InventoryDestination[];
@@ -139,6 +141,23 @@ export interface ServerInput {
   panel?: string;
   tags?: string[];
   notes?: string;
+}
+
+export interface BackuplyTask {
+  actid: string;
+  uuid?: string;
+  user?: string;
+  display_user?: string;
+  action?: string;
+  action_txt?: string;
+  status?: string;
+  status_txt?: string;
+  progress?: string;
+  created?: string;
+  started?: string;
+  updated?: string;
+  ended?: string;
+  logs?: string;
 }
 
 export interface InstallCommand {

@@ -171,6 +171,25 @@ type RestorePoint struct {
 	SizeHuman    string `json:"size_human,omitempty"`
 }
 
+// Task is one Backuply task from `backuply --api act=tasks` (includes cron and
+// panel tasks, not only dashboard commands). Times are RFC3339 UTC strings.
+type Task struct {
+	ActID       string `json:"actid"`
+	UUID        string `json:"uuid,omitempty"`
+	User        string `json:"user,omitempty"`
+	DisplayUser string `json:"display_user,omitempty"`
+	Action      string `json:"action,omitempty"`
+	ActionTxt   string `json:"action_txt,omitempty"`
+	Status      string `json:"status,omitempty"`
+	StatusTxt   string `json:"status_txt,omitempty"`
+	Progress    string `json:"progress,omitempty"`
+	Created     string `json:"created,omitempty"`
+	Started     string `json:"started,omitempty"`
+	Updated     string `json:"updated,omitempty"`
+	Ended       string `json:"ended,omitempty"`
+	Logs        string `json:"logs,omitempty"`
+}
+
 // Report is the actual state pushed by an agent.
 type Report struct {
 	CollectedAt     time.Time      `json:"collected_at"`
@@ -180,6 +199,8 @@ type Report struct {
 	Destinations    []Destination  `json:"destinations,omitempty"`
 	Settings        map[string]any `json:"settings,omitempty"`
 	RestorePoints   []RestorePoint `json:"restore_points,omitempty"`
+	Tasks           []Task         `json:"tasks,omitempty"`
+	TasksTotal      int            `json:"tasks_total,omitempty"`
 	Jobs            []ActualJob    `json:"jobs,omitempty"`
 	BackupRuns      []BackupRun    `json:"backup_runs,omitempty"`
 	BackupStatusRaw string         `json:"backup_status_raw,omitempty"`

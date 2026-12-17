@@ -228,6 +228,8 @@ components:
       required: [collected_at, inventory, adapter]
       properties:
         settings: { type: object, additionalProperties: true }
+        tasks: { type: array, items: { type: object, additionalProperties: true } }
+        tasks_total: { type: integer }
         collected_at: { type: string, format: date-time }
         inventory: { $ref: '#/components/schemas/Inventory' }
         disk:

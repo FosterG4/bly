@@ -97,7 +97,7 @@ Details from per-command `-h` (verified flags):
 | Restore selective (home/db/mail/domains/cron/ftp/…) | `--restore --type/--restore_contains/--sel_restore` | ❓ verify each type on test account |
 | Download backup | `--download --user --filename --sel_download --admin_download=1 --taskID` | ❓ path/stream behaviour unknown |
 | Delete individual backup / bulk delete | UI action; no CLI command in help | ❓ probe; report if none |
-| Tasks (incl. cron/panel tasks) | `act=tasks` (progress + logs), `--backup_status --id=ID` | ✅ read |
+| Tasks (incl. cron/panel tasks) | `act=tasks` (progress + logs), `--backup_status --id=ID` | ✅ read — agent collects newest 50 (dict keyed by actid, timestamps → RFC3339, logs ≤3000 chars), hub stores them, **Tasks tab** shows status/progress/logs |
 | Stop task | `--terminate_task --id` | ❓ verify |
 | Retry task | re-run action | depends on run-now/backup verbs |
 | Account Filters | `add_account_filters` (add or edit per help), read via `act=backup` → `account_filters` | 📄 add/edit not executed; delete ❓ no CLI action listed |
