@@ -101,3 +101,27 @@ Rules for using it:
   use an SSH reverse tunnel (remote `127.0.0.1:8443` → local hub) and remove the tunnel/agent files afterwards.
 - Remove the agent binary/config (`/root/gbackup-agent`, `/etc/gbackup`) and any probe binaries when done; leave
   `/var/backuply` in a clean state.
+
+## Dashboard test VPS (deployment host)
+
+A dedicated Ubuntu VPS hosts the GBackup stack (PostgreSQL + hub + dashboard) for this project's testing. It is **not**
+production; treat it as disposable and do not store customer data on it.
+
+| Item | Value |
+|---|---|
+| IP / hostname | `172.104.173.44` / `dashboard.gdev.site` |
+| Access | SSH `root@172.104.173.44` (key installed on this workstation) |
+| Host | Ubuntu 24.04.5 LTS, 4 vCPU / 8 GB RAM / 146 GB free, Docker 29.10.2 + Compose v5.8.1 |
+| Repo checkout | `/opt/gbackup` (cloned from <https://github.com/FosterG4/bly>, branch `main`) |
+| Start / update | `cd /opt/gbackup && git pull && docker compose up -d --build` (one command starts db + hub + dashboard) |
+| Hub (agents) | `https://dashboard.gdev.site:8443` — published on `0.0.0.0:8443`, TLS with the hub's internal CA (embedded in agent bundles). Set in `/opt/gbackup/.env`: `GBACKUP_HUB_BIND=0.0.0.0`, `GBACKUP_HUB_PUBLIC_URL=https://dashboard.gdev.site:8443`, `GBACKUP_HUB_SANS=hub,dashboard.gdev.site,172.104.173.44` |
+| Dashboard | bound to `127.0.0.1:3000` on the VPS. Open it from this workstation with `ssh -N -L 3000:127.0.0.1:3000 root@172.104.173.44` and browse <http://localhost:3000>. The session cookie is `__Host-` (Secure), so it needs `localhost`/HTTPS — do not expose port 3000 as plain HTTP on a public IP. |
+| Secrets | `GBACKUP_ADMIN_PASSWORD` and `GBACKUP_KEK` are only in `/opt/gbackup/.env` on the VPS (gitignored). Never commit them or paste them into docs. |
+| Firewall | `ufw` is inactive; only 22 (SSH) and 8443 (hub) are intended to be reachable from outside. |
+
+Notes:
+
+- Agents connect **directly** to the hub on `:8443`; no SSH tunnel is needed when the client can reach the VPS.
+- The still-valid local option is the same `docker compose up -d --build` from a clean clone on a workstation (see
+  README "Docker (one command)"); the VPS differs only by the env vars listed above.
+- Underlying test client (WHM/cPanel + Backuply) stays `172.237.86.234` (see the section above).

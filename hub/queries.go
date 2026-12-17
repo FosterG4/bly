@@ -403,9 +403,14 @@ func itoa(n int) string {
 
 // Alert thresholds (overridable via env).
 type AlertConfig struct {
-	HeartbeatAfter    time.Duration
-	BackupFreshAfter  time.Duration
-	DiskFreePercent   float64
+	HeartbeatAfter   time.Duration
+	BackupFreshAfter time.Duration
+	DiskFreePercent  float64
+	// FailedWindow is how long a backup failure keeps raising an alert.
+	FailedWindow time.Duration
+	// MissedGrace is how long after a scheduled fire time the hub waits for a
+	// successful backup before reporting a missed schedule.
+	MissedGrace time.Duration
 }
 
 func defaultAlertConfig() AlertConfig {
@@ -413,5 +418,7 @@ func defaultAlertConfig() AlertConfig {
 		HeartbeatAfter:   15 * time.Minute,
 		BackupFreshAfter: 36 * time.Hour,
 		DiskFreePercent:  10,
+		FailedWindow:     24 * time.Hour,
+		MissedGrace:      2 * time.Minute,
 	}
 }

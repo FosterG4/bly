@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -305,18 +307,24 @@ func (st *Store) computeAlertsFrom(ctx context.Context, cfg AlertConfig, servers
 		}
 	}
 
-	// Backup freshness per job template is computed from the runs table.
-	freshAlerts, err := st.freshnessAlerts(ctx, cfg, servers)
+	// Backup freshness, failed backups and missed schedules are derived from
+	// the runs table and the jobs reported by agents.
+	lastOK, err := st.lastSuccessByServer(ctx)
 	if err != nil {
 		return nil, err
 	}
-	alerts = append(alerts, freshAlerts...)
+	alerts = append(alerts, freshnessAlerts(cfg, servers, lastOK, now)...)
+	alerts = append(alerts, missedScheduleAlerts(cfg, servers, lastOK, now)...)
+	failedAlerts, err := st.failedBackupAlerts(ctx, cfg, servers, lastOK, now)
+	if err != nil {
+		return nil, err
+	}
+	alerts = append(alerts, failedAlerts...)
 	return alerts, nil
 }
 
-func (st *Store) freshnessAlerts(ctx context.Context, cfg AlertConfig, servers []Server) ([]Alert, error) {
-	now := time.Now().UTC()
-	var alerts []Alert
+// lastSuccessByServer returns the newest successful backup run per server.
+func (st *Store) lastSuccessByServer(ctx context.Context) (map[string]*time.Time, error) {
 	rows, err := st.pool.Query(ctx, `
 		SELECT server_id::text, MAX(COALESCE(started_at, created_at))
 		FROM runs
@@ -326,18 +334,20 @@ func (st *Store) freshnessAlerts(ctx context.Context, cfg AlertConfig, servers [
 		return nil, err
 	}
 	defer rows.Close()
-	lastOKByServer := map[string]*time.Time{}
+	lastOK := map[string]*time.Time{}
 	for rows.Next() {
 		var id string
-		var last *time.Time
-		if err := rows.Scan(&id, &last); err != nil {
+		var at *time.Time
+		if err := rows.Scan(&id, &at); err != nil {
 			return nil, err
 		}
-		lastOKByServer[id] = last
+		lastOK[id] = at
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	return lastOK, rows.Err()
+}
+
+func freshnessAlerts(cfg AlertConfig, servers []Server, lastOKByServer map[string]*time.Time, now time.Time) []Alert {
+	var alerts []Alert
 	for _, s := range servers {
 		if s.Status == "disabled" || s.LastSeenAt == nil {
 			continue
@@ -345,13 +355,272 @@ func (st *Store) freshnessAlerts(ctx context.Context, cfg AlertConfig, servers [
 		lastOK := lastOKByServer[s.ID]
 		if lastOK == nil || now.Sub(*lastOK) > cfg.BackupFreshAfter {
 			msg := "no successful backup recorded"
+			since := ""
 			if lastOK != nil {
 				msg = fmt.Sprintf("last successful backup %s ago", durationShort(now.Sub(*lastOK)))
+				since = lastOK.UTC().Format(time.RFC3339)
 			}
-			alerts = append(alerts, Alert{Level: "warn", Kind: "freshness", ServerID: s.ID, Server: s.Name, Message: msg})
+			alerts = append(alerts, Alert{Level: "warn", Kind: "freshness", ServerID: s.ID, Server: s.Name, Message: msg, Since: since})
 		}
 	}
-	return alerts, nil
+	return alerts
+}
+
+// failedRun is the newest failed backup run per server.
+type failedRun struct {
+	User    string
+	Job     string
+	Message string
+	At      time.Time
+}
+
+// failedBackupAlerts raises one alert per server whose newest backup run is a
+// failure within cfg.FailedWindow. A later successful backup clears it.
+func (st *Store) failedBackupAlerts(ctx context.Context, cfg AlertConfig, servers []Server, lastOK map[string]*time.Time, now time.Time) ([]Alert, error) {
+	rows, err := st.pool.Query(ctx, `
+		SELECT DISTINCT ON (server_id) server_id::text, COALESCE(user_name,''), COALESCE(job_name,''), COALESCE(message,''), COALESCE(started_at, created_at)
+		FROM runs
+		WHERE kind IN ('backup','backup_now') AND lower(status) IN ('failed','error')
+		ORDER BY server_id, COALESCE(started_at, created_at) DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	failed := map[string]failedRun{}
+	for rows.Next() {
+		var id string
+		var f failedRun
+		if err := rows.Scan(&id, &f.User, &f.Job, &f.Message, &f.At); err != nil {
+			return nil, err
+		}
+		failed[id] = f
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return failedAlertsFrom(cfg, servers, lastOK, failed, now), nil
+}
+
+// failedAlertsFrom builds failed_backup alerts from the newest failure per
+// server (separated for tests).
+func failedAlertsFrom(cfg AlertConfig, servers []Server, lastOK map[string]*time.Time, failed map[string]failedRun, now time.Time) []Alert {
+	var alerts []Alert
+	for _, s := range servers {
+		if s.Status == "disabled" {
+			continue
+		}
+		f, ok := failed[s.ID]
+		if !ok {
+			continue
+		}
+		if now.Sub(f.At) > cfg.FailedWindow {
+			continue
+		}
+		if okAt := lastOK[s.ID]; okAt != nil && !f.At.After(*okAt) {
+			continue
+		}
+		who := f.User
+		if who == "" {
+			who = f.Job
+		}
+		if who == "" {
+			who = "unknown"
+		}
+		msg := fmt.Sprintf("last backup failed (%s, %s ago)", who, durationShort(now.Sub(f.At)))
+		if line := strings.TrimSpace(strings.SplitN(f.Message, "\n", 2)[0]); line != "" {
+			if len(line) > 120 {
+				line = line[:120] + "…"
+			}
+			msg += ": " + line
+		}
+		alerts = append(alerts, Alert{
+			Level: "error", Kind: "failed_backup", ServerID: s.ID, Server: s.Name,
+			Message: msg, Since: f.At.UTC().Format(time.RFC3339),
+		})
+	}
+	return alerts
+}
+
+// missedScheduleAlerts flags enabled jobs whose most recent cron fire time has
+// no successful backup at or after it once cfg.MissedGrace has elapsed.
+func missedScheduleAlerts(cfg AlertConfig, servers []Server, lastOK map[string]*time.Time, now time.Time) []Alert {
+	var alerts []Alert
+	for _, s := range servers {
+		if s.Status == "disabled" || s.LastSeenAt == nil {
+			continue
+		}
+		loc := time.FixedZone("client", inventoryUTCOffset(s.Inventory)*60)
+		last := lastOK[s.ID]
+		for _, j := range s.Jobs {
+			name, _ := j["name"].(string)
+			if name == "" {
+				continue
+			}
+			if e, ok := j["enabled"].(bool); ok && !e {
+				continue
+			}
+			spec, _ := j["spec"].(map[string]any)
+			if spec == nil {
+				continue
+			}
+			expr, _ := spec["cron"].(string)
+			expr = strings.TrimSpace(expr)
+			if expr == "" {
+				continue
+			}
+			// Evaluate the latest fire time that is already older than the
+			// grace period: if no successful backup happened since then, the
+			// schedule was missed.
+			prev, ok := prevCronFire(expr, now.Add(-cfg.MissedGrace).In(loc))
+			if !ok {
+				continue
+			}
+			if last != nil && !last.Before(prev.Add(-time.Minute)) {
+				continue
+			}
+			alerts = append(alerts, Alert{
+				Level: "error", Kind: "missed_schedule", ServerID: s.ID, Server: s.Name,
+				Message: fmt.Sprintf("job %q missed its %s run (cron %q)", name, prev.Format("15:04"), expr),
+				Since:   prev.UTC().Format(time.RFC3339),
+			})
+		}
+	}
+	return alerts
+}
+
+func inventoryUTCOffset(inv map[string]any) int {
+	if inv == nil {
+		return 0
+	}
+	switch v := inv["utc_offset_minutes"].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	}
+	return 0
+}
+
+// cronValues expands one cron field ("*", "5", "1,3", "0-30/5") into sorted values.
+func cronValues(field string, min, max int) ([]int, bool) {
+	seen := map[int]bool{}
+	for _, part := range strings.Split(strings.TrimSpace(field), ",") {
+		if part == "" {
+			return nil, false
+		}
+		step := 1
+		body := part
+		if i := strings.Index(part, "/"); i >= 0 {
+			body = part[:i]
+			n, err := strconv.Atoi(part[i+1:])
+			if err != nil || n <= 0 {
+				return nil, false
+			}
+			step = n
+		}
+		var lo, hi int
+		switch {
+		case body == "*" || body == "":
+			lo, hi = min, max
+		case strings.Contains(body, "-"):
+			segs := strings.SplitN(body, "-", 2)
+			a, e1 := strconv.Atoi(segs[0])
+			b, e2 := strconv.Atoi(segs[1])
+			if e1 != nil || e2 != nil {
+				return nil, false
+			}
+			lo, hi = a, b
+		default:
+			v, err := strconv.Atoi(body)
+			if err != nil {
+				return nil, false
+			}
+			if step == 1 {
+				lo, hi = v, v
+			} else {
+				lo, hi = v, max
+			}
+		}
+		if lo < min || hi > max || lo > hi {
+			return nil, false
+		}
+		for v := lo; v <= hi; v += step {
+			seen[v] = true
+		}
+	}
+	if len(seen) == 0 {
+		return nil, false
+	}
+	out := make([]int, 0, len(seen))
+	for v := range seen {
+		out = append(out, v)
+	}
+	sort.Ints(out)
+	return out, true
+}
+
+// prevCronFire returns the latest minute at or before now that matches a
+// standard five-field cron expression (minute hour day-of-month month weekday),
+// evaluated in now's location.
+func prevCronFire(expr string, now time.Time) (time.Time, bool) {
+	fields := strings.Fields(expr)
+	if len(fields) != 5 {
+		return time.Time{}, false
+	}
+	mins, ok1 := cronValues(fields[0], 0, 59)
+	hours, ok2 := cronValues(fields[1], 0, 23)
+	doms, ok3 := cronValues(fields[2], 1, 31)
+	months, ok4 := cronValues(fields[3], 1, 12)
+	dowVals, ok5 := cronValues(fields[4], 0, 7)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+		return time.Time{}, false
+	}
+	set := func(vs []int) map[int]bool {
+		m := make(map[int]bool, len(vs))
+		for _, v := range vs {
+			m[v] = true
+		}
+		return m
+	}
+	mm, hh, dd, mo, ww := set(mins), set(hours), set(doms), set(months), set(dowVals)
+	if ww[7] {
+		ww[0] = true
+	}
+	domWild := strings.TrimSpace(fields[2]) == "*"
+	dowWild := strings.TrimSpace(fields[4]) == "*"
+	t := now.Truncate(time.Minute)
+	limit := t.AddDate(-5, 0, 0)
+	for t.After(limit) {
+		if !mo[int(t.Month())] {
+			t = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location()).Add(-time.Minute)
+			continue
+		}
+		if !(domWild && dowWild) {
+			dayOK := true
+			switch {
+			case domWild:
+				dayOK = ww[int(t.Weekday())]
+			case dowWild:
+				dayOK = dd[t.Day()]
+			default:
+				dayOK = dd[t.Day()] || ww[int(t.Weekday())]
+			}
+			if !dayOK {
+				t = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location()).Add(-time.Minute)
+				continue
+			}
+		}
+		if !hh[t.Hour()] {
+			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, t.Location()).Add(-time.Minute)
+			continue
+		}
+		if !mm[t.Minute()] {
+			t = t.Add(-time.Minute)
+			continue
+		}
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 func durationShort(d time.Duration) string {

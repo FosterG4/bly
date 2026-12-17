@@ -77,13 +77,14 @@ type License struct {
 }
 
 type Inventory struct {
-	Hostname        string  `json:"hostname"`
-	OS              string  `json:"os,omitempty"`
-	Panel           string  `json:"panel,omitempty"`
-	PanelVersion    string  `json:"panel_version,omitempty"`
-	BackuplyVersion string  `json:"backuply_version,omitempty"`
-	License         License `json:"license"`
-	BackupDataPath  string  `json:"backup_data_path,omitempty"`
+	Hostname         string  `json:"hostname"`
+	OS               string  `json:"os,omitempty"`
+	Panel            string  `json:"panel,omitempty"`
+	PanelVersion     string  `json:"panel_version,omitempty"`
+	BackuplyVersion  string  `json:"backuply_version,omitempty"`
+	License          License `json:"license"`
+	BackupDataPath   string  `json:"backup_data_path,omitempty"`
+	UTCOffsetMinutes int     `json:"utc_offset_minutes,omitempty"`
 }
 
 type DiskUsage struct {

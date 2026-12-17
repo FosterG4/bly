@@ -223,6 +223,18 @@ func TestBackupNowRejectsBadUser(t *testing.T) {
 	}
 }
 
+// Live Backuply 1.3.8 exits 0 when the account does not exist and prints
+// "Skipping backup"; that must fail so no phantom success is recorded.
+func TestBackupNowSkippedMissingUserIsError(t *testing.T) {
+	r := NewReal(Options{Exec: func(ctx context.Context, name string, args ...string) (string, string, error) {
+		return "[ - - Thu Dec 17 22:04:18 2026] User nosuchuser does not exist on this server. Skipping backup.\n", "", nil
+	}})
+	out, err := r.BackupNow(context.Background(), "nosuchuser")
+	if err == nil || !strings.Contains(err.Error(), "skipped") {
+		t.Fatalf("err = %v out=%q", err, out)
+	}
+}
+
 func TestApplyJobUsesJobCLI(t *testing.T) {
 	var calls [][]string
 	r := NewReal(Options{Exec: fakeExecutor(t, &calls)})

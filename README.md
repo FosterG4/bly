@@ -56,6 +56,11 @@ waits for health checks, and wires the dashboard to the hub over the compose net
   `GBACKUP_ADMIN_USER`, `GBACKUP_ADMIN_PASSWORD` and `GBACKUP_KEK` through the environment or a gitignored `.env`.
 - Bundles embed `GBACKUP_HUB_PUBLIC_URL` (default `https://127.0.0.1:8443`). A client that cannot reach the hub
   directly can use an SSH reverse tunnel: `ssh -N -R 127.0.0.1:8443:127.0.0.1:8443 root@client`.
+- Host/port publishing defaults to loopback (`GBACKUP_HUB_BIND` / `GBACKUP_WEB_BIND` default `127.0.0.1`). On a remote
+  host set `GBACKUP_HUB_BIND=0.0.0.0`, `GBACKUP_HUB_PUBLIC_URL=https://<host>:8443` and
+  `GBACKUP_HUB_SANS=hub,<host>`. The dashboard session cookie is `__Host-` (Secure), so reach the dashboard through
+  `localhost` (e.g. `ssh -N -L 3000:127.0.0.1:3000 root@host`) or HTTPS — not plain HTTP on a public IP.
+- Alerts can be pushed to a webhook with `GBACKUP_ALERT_WEBHOOK_URL` (JSON POST on each newly appearing alert).
 - Stop with `docker compose down` (add `-v` to delete the database and certificate volumes and start clean).
 - Install the agent bundle from the server page, copy it to the client as `/etc/gbackup/agent.json` (mode `0600`)
   and run the agent; it appears healthy in the dashboard within one poll interval.
@@ -162,8 +167,11 @@ The agent reads adapter configuration from environment variables (put them in `/
 | `GBACKUP_TRUSTED_PROXIES` | — | Comma-separated IPs/CIDRs whose `X-Forwarded-For` is trusted for the login rate limiter |
 | `GBACKUP_COMMAND_TTL` | `24h` | Unconfirmed or undelivered commands expire after this |
 | `GBACKUP_POLL_SECONDS` | `60` | Agent poll interval (min 10) |
-| `GBACKUP_HEARTBEAT_AFTER` | `15m` | Agent considered offline after this silence |
+| `GBACKUP_HEARTBEAT_AFTER` | `15m` | Agent considered offline and a `heartbeat` alert is raised after this silence (Docker compose sets `90s`) |
 | `GBACKUP_BACKUP_FRESH_AFTER` | `36h` | Freshness alert threshold |
+| `GBACKUP_FAILED_ALERT_WINDOW` | `24h` | A failed backup raises a `failed_backup` alert until this window passes or a later backup succeeds |
+| `GBACKUP_MISSED_SCHEDULE_GRACE` | `2m` | Grace after an enabled job's cron fire time before a `missed_schedule` alert is raised |
+| `GBACKUP_ALERT_WEBHOOK_URL` | — | POST newly appearing alerts as JSON to this URL (deduplicated until the alert resolves) |
 | `GBACKUP_SIGNING_KEY` | DB `hub_keys.signing_seed` | 32-byte ed25519 seed (hex/base64) |
 | `GBACKUP_TLS_DIR` | DB `hub_keys` | Directory with `ca.crt`, `ca.key`, `hub.crt`, `hub.key` |
 | `GBACKUP_KEK` | **required** unless `GBACKUP_SIGNING_KEY` + `GBACKUP_TLS_DIR` are both set | 32-byte key-encryption key (64 hex or base64). Seals `signing_seed`, `ca_key`, `hub_key` in `hub_keys` with AES-256-GCM (`enc:v1:<nonce>:<tag>:<ct>`; row name bound as AAD). |
@@ -224,7 +232,13 @@ The adapter falls back to read-only SQLite job discovery when the CLI API is una
 
 ## Alerts & metrics
 
-- Alerts: agent heartbeat silence, backup freshness (no successful run in `BACKUP_FRESH_AFTER`), drift (`missing`/`disabled` etc.), disk free below 10%, recent error log lines, restic check failures.
+- Alerts: `heartbeat` (agent silent > `GBACKUP_HEARTBEAT_AFTER`; offline client), `never_seen`, `failed_backup` (newest
+  backup run is a failure within `GBACKUP_FAILED_ALERT_WINDOW`), `missed_schedule` (enabled job's cron fire time passed
+  without a successful backup after `GBACKUP_MISSED_SCHEDULE_GRACE`; cron is evaluated in the client's timezone from
+  the UTC offset reported in inventory), `freshness` (no successful run in `BACKUP_FRESH_AFTER`), drift
+  (`missing`/`disabled` etc.), `disk` below 10%, `log_error`, `restic`.
+- Delivery: visible in the dashboard ("Needs action"), `GET /api/v1/alerts`, and optionally POSTed as JSON to
+  `GBACKUP_ALERT_WEBHOOK_URL` when an alert newly appears (resolved alerts are forgotten so a recurrence notifies again).
 - Prometheus endpoint: `/metrics` with `gbackup_servers_total`, `gbackup_server_heartbeat_age_seconds`, `gbackup_server_healthy`, `gbackup_disk_{total,free,used}_bytes`, `gbackup_drift_total`.
 
 ## Protocol

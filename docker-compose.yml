@@ -40,11 +40,17 @@ services:
       GBACKUP_KEK: ${GBACKUP_KEK:-a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90}
       GBACKUP_DASHBOARD_ORIGIN: ${GBACKUP_DASHBOARD_ORIGIN:-http://localhost:3000,http://127.0.0.1:3000}
       GBACKUP_POLL_SECONDS: ${GBACKUP_POLL_SECONDS:-10}
+      # Show a client as offline within ~90s of its last sync (criterion: 2 min).
+      GBACKUP_HEARTBEAT_AFTER: ${GBACKUP_HEARTBEAT_AFTER:-90s}
+      GBACKUP_FAILED_ALERT_WINDOW: ${GBACKUP_FAILED_ALERT_WINDOW:-24h}
+      GBACKUP_MISSED_SCHEDULE_GRACE: ${GBACKUP_MISSED_SCHEDULE_GRACE:-2m}
+      # Optional: POST newly appearing alerts (JSON) to this URL.
+      GBACKUP_ALERT_WEBHOOK_URL: ${GBACKUP_ALERT_WEBHOOK_URL:-}
       GBACKUP_CA_CERT_FILE: /certs/hub-ca.crt
     volumes:
       - certs:/certs
     ports:
-      - "127.0.0.1:8443:8443"
+      - "${GBACKUP_HUB_BIND:-127.0.0.1}:8443:8443"
     depends_on:
       db:
         condition: service_healthy
@@ -66,7 +72,7 @@ services:
     volumes:
       - certs:/certs:ro
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${GBACKUP_WEB_BIND:-127.0.0.1}:3000:3000"
     depends_on:
       hub:
         condition: service_healthy

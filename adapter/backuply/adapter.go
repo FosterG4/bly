@@ -105,6 +105,11 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 	rep.Inventory.Panel = detectPanel()
 	rep.Inventory.PanelVersion = detectPanelVersion(rep.Inventory.Panel)
 	rep.Inventory.BackupDataPath = r.opts.BackupDataPath
+	// Client-local UTC offset, used to evaluate Backuply cron schedules in the
+	// server's own timezone (the hub may run in UTC).
+	if _, off := now.Zone(); off != 0 {
+		rep.Inventory.UTCOffsetMinutes = off / 60
+	}
 
 	if out, _, err := r.run(ctx, "-v"); err == nil {
 		rep.Inventory.BackuplyVersion = ParseVersion(out)
@@ -466,7 +471,15 @@ func (r *Real) BackupNow(ctx context.Context, user string) (string, error) {
 	if err != nil {
 		return out + stderr, err
 	}
-	return strings.TrimSpace(out), nil
+	combined := strings.TrimSpace(out + "\n" + stderr)
+	// Backuply exits 0 when the account does not exist and silently skips the
+	// backup. Report that as an error so a phantom successful run is not
+	// recorded in monitoring.
+	lower := strings.ToLower(combined)
+	if strings.Contains(lower, "does not exist on this server") || strings.Contains(lower, "skipping backup") {
+		return combined, fmt.Errorf("backuply: backup was skipped: %s", truncate(tailLines(combined, 3), 300))
+	}
+	return combined, nil
 }
 
 // SetJobEnabled toggles a job by name via `backuply --api act=backup`.

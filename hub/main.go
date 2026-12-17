@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -30,6 +33,8 @@ type Hub struct {
 	trustedNets    []*net.IPNet
 	trustedOrigins []string
 	limiter        *loginRateLimiter
+	webhookURL     string
+	alertSeen      map[string]bool
 }
 
 func envOr(key, fallback string) string {
@@ -96,6 +101,8 @@ func main() {
 	alerts := defaultAlertConfig()
 	alerts.HeartbeatAfter = envDur("GBACKUP_HEARTBEAT_AFTER", alerts.HeartbeatAfter)
 	alerts.BackupFreshAfter = envDur("GBACKUP_BACKUP_FRESH_AFTER", alerts.BackupFreshAfter)
+	alerts.FailedWindow = envDur("GBACKUP_FAILED_ALERT_WINDOW", alerts.FailedWindow)
+	alerts.MissedGrace = envDur("GBACKUP_MISSED_SCHEDULE_GRACE", alerts.MissedGrace)
 
 	publicURL := envOr("GBACKUP_HUB_PUBLIC_URL", "https://127.0.0.1:8443")
 	names, err := hubNames(publicURL, os.Getenv("GBACKUP_HUB_SANS"))
@@ -116,6 +123,8 @@ func main() {
 		trustedNets:    parseTrustedProxies(os.Getenv("GBACKUP_TRUSTED_PROXIES")),
 		trustedOrigins: commaList(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),
 		limiter:        newLoginRateLimiter(),
+		webhookURL:     strings.TrimSpace(os.Getenv("GBACKUP_ALERT_WEBHOOK_URL")),
+		alertSeen:      map[string]bool{},
 	}
 	hub.commandTTL = envDur("GBACKUP_COMMAND_TTL", 24*time.Hour)
 	if err := hub.ensureBootstrapAdmin(ctx, envOr("GBACKUP_ADMIN_USER", "admin"), os.Getenv("GBACKUP_ADMIN_PASSWORD")); err != nil {
@@ -200,6 +209,70 @@ func (h *Hub) reconcileLoop(ctx context.Context) {
 				WHERE status='dispatched' AND dispatched_at < now() - interval '30 minutes'`)
 			// Drop expired sessions so the table does not grow without bound.
 			_, _ = h.store.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR idle_expires_at < now()`)
+			// Deliver newly appearing alerts to the configured webhook.
+			h.notifyAlerts(ctx)
 		}
 	}
+}
+
+// alertKey identifies an active alert for webhook de-duplication. Alerts that
+// carry a Since timestamp (incident time) are keyed by it so the changing
+// "N ago" wording in the message does not re-notify on every tick.
+func alertKey(a Alert) string {
+	if a.Since != "" {
+		return a.ServerID + "|" + a.Kind + "|" + a.Since
+	}
+	return a.ServerID + "|" + a.Kind + "|" + a.Message
+}
+
+// notifyAlerts POSTs alerts that newly appeared since the last check to
+// GBACKUP_ALERT_WEBHOOK_URL. Resolved alerts are forgotten so a recurrence
+// notifies again.
+func (h *Hub) notifyAlerts(ctx context.Context) {
+	if h.webhookURL == "" {
+		return
+	}
+	alerts, err := h.store.ComputeAlerts(ctx, h.alerts)
+	if err != nil {
+		log.Printf("[hub] alerts: %v", err)
+		return
+	}
+	active := make(map[string]bool, len(alerts))
+	var fresh []Alert
+	for _, a := range alerts {
+		k := alertKey(a)
+		active[k] = true
+		if !h.alertSeen[k] {
+			fresh = append(fresh, a)
+		}
+	}
+	h.alertSeen = active
+	if len(fresh) == 0 {
+		return
+	}
+	body, _ := json.Marshal(map[string]any{
+		"alert_count": len(fresh),
+		"alerts":      fresh,
+		"sent_at":     time.Now().UTC().Format(time.RFC3339),
+	})
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, h.webhookURL, bytes.NewReader(body))
+	if err != nil {
+		log.Printf("[hub] alert webhook: %v", err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Printf("[hub] alert webhook failed: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode >= 300 {
+		log.Printf("[hub] alert webhook returned %d", resp.StatusCode)
+		return
+	}
+	log.Printf("[hub] alert webhook sent %d alert(s)", len(fresh))
 }

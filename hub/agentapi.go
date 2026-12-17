@@ -238,8 +238,8 @@ func (h *Hub) handleAgentCommandResult(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	// Ensure the command belongs to this server and is dispatched.
-	var cmdType, status string
-	err = h.store.pool.QueryRow(ctx, `SELECT type, status FROM commands WHERE id=$1 AND server_id=$2`, cmdID, serverID).Scan(&cmdType, &status)
+	var cmdType, status, cmdArgs string
+	err = h.store.pool.QueryRow(ctx, `SELECT type, status, args::text FROM commands WHERE id=$1 AND server_id=$2`, cmdID, serverID).Scan(&cmdType, &status, &cmdArgs)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, errors.New("command not found"))
 		return
@@ -280,10 +280,17 @@ func (h *Hub) handleAgentCommandResult(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if cmdType == proto.CmdBackupNow {
 		details := []byte("{}")
+		runUser := ""
+		var a map[string]any
+		if json.Unmarshal([]byte(cmdArgs), &a) == nil {
+			if u, ok := a["user"].(string); ok {
+				runUser = u
+			}
+		}
 		_, _ = h.store.pool.Exec(ctx, `
-			INSERT INTO runs (server_id, kind, status, started_at, finished_at, message, details)
-			VALUES ($1,'backup_now',$2,$3,$4,$5,$6)`,
-			serverID, res.Status, res.StartedAt, res.FinishedAt, truncate(res.Output, 2000), details)
+			INSERT INTO runs (server_id, kind, user_name, status, started_at, finished_at, message, details)
+			VALUES ($1,'backup_now',$2,$3,$4,$5,$6,$7)`,
+			serverID, runUser, res.Status, res.StartedAt, res.FinishedAt, truncate(res.Output, 2000), details)
 	}
 	if res.Report != nil {
 		if err := h.store.IngestReport(ctx, serverID, r.Header.Get("X-Agent-Version"), *res.Report); err != nil {
