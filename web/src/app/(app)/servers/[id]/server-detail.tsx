@@ -589,7 +589,7 @@ export function ServerDetail({ id }: { id: string }) {
           <Card>
             <CardHeader>
               <CardTitle>Accounts</CardTitle>
-              <CardDescription>Accounts reported by Backuply (`backuply --list_accounts --json`)</CardDescription>
+              <CardDescription>Accounts reported by Backuply (backuply --list_accounts --json)</CardDescription>
             </CardHeader>
             <CardContent className="p-0">
               {s.accounts.length === 0 ? (
@@ -655,13 +655,13 @@ export function ServerDetail({ id }: { id: string }) {
           <Card>
             <CardHeader>
               <CardTitle>Restore points</CardTitle>
-              <CardDescription>Backup archives Backuply reports for each account (`backuply --list_accounts --user=U --json`)</CardDescription>
+              <CardDescription>Backup archives Backuply reports for each account (backuply --list_accounts --user=U --json)</CardDescription>
             </CardHeader>
             <CardContent className="p-0">
               {s.restore_points.length === 0 ? (
                 <EmptyState title="No restore points reported" description="Restore points come from the Backuply account backup list." />
               ) : (
-                <div className="overflow-x-auto">
+                <div className="max-h-[480px] overflow-auto">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
