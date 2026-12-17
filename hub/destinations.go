@@ -41,6 +41,8 @@ func sanitizeDestinationSpec(in map[string]any) (map[string]any, error) {
 			out[k] = s
 		case float64:
 			out[k] = strconv.FormatInt(int64(t), 10)
+		case int:
+			out[k] = strconv.Itoa(t)
 		case bool:
 			if t {
 				out[k] = "1"
