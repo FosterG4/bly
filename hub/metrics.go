@@ -542,13 +542,13 @@ func maintainMonitoring(ctx context.Context, pool *pgxpool.Pool, now time.Time) 
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO metric_rollups (server_id, bucket, step_sec, cpu_avg, cpu_max, mem_avail_avg, mem_avail_min,
 			disk_avg, disk_max, io_avg, io_max, net_rx_avg, net_rx_max, net_tx_avg, net_tx_max, samples)
-		SELECT server_id, date_bin('1 minute', at), 60,
+		SELECT server_id, date_bin('1 minute', at, '2000-01-01 00:00:00+00'::timestamptz), 60,
 			AVG(cpu_pct), MAX(cpu_pct), AVG(mem_avail_pct), MIN(mem_avail_pct),
 			AVG(disk_max_pct), MAX(disk_max_pct), AVG(io_busy_pct), MAX(io_busy_pct),
 			AVG(net_rx_bps), MAX(net_rx_bps), AVG(net_tx_bps), MAX(net_tx_bps), COUNT(*)
 		FROM metric_samples
 		WHERE at >= now() - interval '15 minutes' AND at < date_trunc('minute', now())
-		GROUP BY server_id, date_bin('1 minute', at)
+		GROUP BY server_id, date_bin('1 minute', at, '2000-01-01 00:00:00+00'::timestamptz)
 		ON CONFLICT (server_id, bucket, step_sec) DO UPDATE SET
 			cpu_avg=EXCLUDED.cpu_avg, cpu_max=EXCLUDED.cpu_max,
 			mem_avail_avg=EXCLUDED.mem_avail_avg, mem_avail_min=EXCLUDED.mem_avail_min,
@@ -563,13 +563,13 @@ func maintainMonitoring(ctx context.Context, pool *pgxpool.Pool, now time.Time) 
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO metric_rollups (server_id, bucket, step_sec, cpu_avg, cpu_max, mem_avail_avg, mem_avail_min,
 			disk_avg, disk_max, io_avg, io_max, net_rx_avg, net_rx_max, net_tx_avg, net_tx_max, samples)
-		SELECT server_id, date_bin('15 minutes', bucket), 900,
+		SELECT server_id, date_bin('15 minutes', bucket, '2000-01-01 00:00:00+00'::timestamptz), 900,
 			AVG(cpu_avg), MAX(cpu_max), AVG(mem_avail_avg), MIN(mem_avail_min),
 			AVG(disk_avg), MAX(disk_max), AVG(io_avg), MAX(io_max),
 			AVG(net_rx_avg), MAX(net_rx_max), AVG(net_tx_avg), MAX(net_tx_max), COALESCE(SUM(samples), 0)::int
 		FROM metric_rollups
 		WHERE step_sec=60 AND bucket >= now() - interval '75 minutes' AND bucket < now() - interval '15 minutes'
-		GROUP BY server_id, date_bin('15 minutes', bucket)
+		GROUP BY server_id, date_bin('15 minutes', bucket, '2000-01-01 00:00:00+00'::timestamptz)
 		ON CONFLICT (server_id, bucket, step_sec) DO UPDATE SET
 			cpu_avg=EXCLUDED.cpu_avg, cpu_max=EXCLUDED.cpu_max,
 			mem_avail_avg=EXCLUDED.mem_avail_avg, mem_avail_min=EXCLUDED.mem_avail_min,
