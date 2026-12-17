@@ -152,6 +152,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/assignments/{id}/promote", withAPIID(h.apiPromoteAssignment))
 
 	mux.HandleFunc("GET /api/v1/commands", h.apiListCommands)
+	mux.HandleFunc("GET /api/v1/downloads/{id}", withAPIID(h.handleAPIDownload))
 	mux.HandleFunc("POST /api/v1/servers/{id}/commands", withAPIID(h.apiCreateCommand))
 	mux.HandleFunc("POST /api/v1/commands/{id}/confirm", withAPIID(h.apiConfirmCommand))
 	mux.HandleFunc("POST /api/v1/commands/{id}/cancel", withAPIID(h.apiCancelCommand))

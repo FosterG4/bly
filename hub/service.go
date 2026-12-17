@@ -746,6 +746,7 @@ type CommandInput struct {
 	Filename       string         `json:"filename,omitempty"`
 	Spec           map[string]any `json:"spec,omitempty"`
 	Service        string         `json:"service,omitempty"`
+	ServerID       string         `json:"server_id,omitempty"`
 }
 
 // restartableServices is the allowlist for restart_service (hub side). The
@@ -835,6 +836,25 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 		if f := strings.TrimSpace(in.Filename); f != "" {
 			args["filename"] = f
 		}
+	case proto.CmdDownloadBackup:
+		user := strings.TrimSpace(in.User)
+		if user == "" || !backupDownloadUserRe.MatchString(user) {
+			return Command{}, errBadRequest("validation", "a valid user is required for download_backup")
+		}
+		fn := strings.TrimSpace(in.Filename)
+		if !downloadFilenameRe.MatchString(fn) {
+			return Command{}, errBadRequest("validation", "filename is required and must be a plain archive name for download_backup")
+		}
+		sid := strings.TrimSpace(in.ServerID)
+		if sid == "" {
+			sid = "-1"
+		}
+		if !downloadServerIDRe.MatchString(sid) {
+			return Command{}, errBadRequest("validation", "server_id must be an integer for download_backup")
+		}
+		args["user"] = user
+		args["filename"] = fn
+		args["server_id"] = sid
 	}
 	rawArgs := canonicalJSON(mustJSON(args))
 	destructive := proto.IsDestructiveCommandType(typ)

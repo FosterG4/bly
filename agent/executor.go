@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ var restartableServices = map[string]bool{
 type Executor struct {
 	adapter  backuply.Adapter
 	serverID string
+	client   *HubClient
 }
 
 func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.CommandResultRequest {
@@ -119,6 +121,48 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 			return res
 		}
 		res.Status = "succeeded"
+		return res
+
+	case proto.CmdDownloadBackup:
+		user := fmt.Sprint(args["user"])
+		fn := fmt.Sprint(args["filename"])
+		sid := fmt.Sprint(args["server_id"])
+		if sid == "" || sid == "<nil>" {
+			sid = "-1"
+		}
+		if user == "" || user == "<nil>" || fn == "" || fn == "<nil>" {
+			res.Error = "user and filename are required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		path, derr := e.adapter.DownloadBackup(ctx, user, fn, sid)
+		if derr != nil {
+			res.Error = derr.Error()
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		defer os.Remove(path)
+		st, serr := os.Stat(path)
+		if serr != nil {
+			res.Error = "downloaded file missing: " + serr.Error()
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		if e.client == nil {
+			res.Error = "hub client unavailable for upload"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		uctx, ucancel := context.WithTimeout(ctx, 30*time.Minute)
+		uerr := e.client.UploadDownload(uctx, cmd.ID, fn, path)
+		ucancel()
+		res.FinishedAt = time.Now().UTC()
+		if uerr != nil {
+			res.Error = "upload to hub failed: " + uerr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = fmt.Sprintf("downloaded %s (%d bytes) and uploaded it to the hub", fn, st.Size())
 		return res
 
 	case proto.CmdEnableJob, proto.CmdDisableJob:

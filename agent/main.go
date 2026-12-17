@@ -63,7 +63,7 @@ func main() {
 		log.Fatalf("agent: %v", err)
 	}
 	adapter := buildAdapter(cfg)
-	exec := &Executor{adapter: adapter, serverID: cfg.ServerID}
+	exec := &Executor{adapter: adapter, serverID: cfg.ServerID, client: client}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

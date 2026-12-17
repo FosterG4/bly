@@ -17,6 +17,7 @@ const COMMAND_LABELS: Record<string, string> = {
   backup_now: 'Backup now',
   restore_check: 'Restore check (verify newest archive)',
   restore: 'Restore backup (destructive)',
+  download_backup: 'Download backup',
   collect_state: 'Collect state',
   refresh_license: 'Refresh license',
   enable_job: 'Enable job',
@@ -94,10 +95,13 @@ export function CommandDialog({
   const submit = () => {
     setError('');
     const input: CommandInput = { type };
-    if (type === 'backup_now' || type === 'restore_check' || type === 'restore') {
+    if (type === 'backup_now' || type === 'restore_check' || type === 'restore' || type === 'download_backup') {
       if (!user.trim()) return setError('User is required');
       input.user = user.trim();
-      if ((type === 'restore_check' || type === 'restore') && filename.trim()) input.filename = filename.trim();
+      if (type === 'download_backup') {
+        if (!filename.trim()) return setError('Archive filename is required');
+        input.filename = filename.trim();
+      } else if ((type === 'restore_check' || type === 'restore') && filename.trim()) input.filename = filename.trim();
     } else if (type === 'enable_job' || type === 'disable_job' || type === 'delete_job' || type === 'run_job') {
       if (!jobName.trim()) return setError('Job name is required');
       input.job_name = jobName.trim();
@@ -128,18 +132,20 @@ export function CommandDialog({
                 ))}
               </Select>
             </div>
-            {(type === 'backup_now' || type === 'restore_check' || type === 'restore') && (
+            {(type === 'backup_now' || type === 'restore_check' || type === 'restore' || type === 'download_backup') && (
               <>
                 <div>
                   <Label htmlFor="cmd-user">Panel username</Label>
                   <Input id="cmd-user" value={user} onChange={(e) => setUser(e.target.value)} placeholder="sample1" />
                 </div>
-                {(type === 'restore_check' || type === 'restore') && (
+                {(type === 'restore_check' || type === 'restore' || type === 'download_backup') && (
                   <div>
                     <Label htmlFor="cmd-file">
-                      {type === 'restore'
-                        ? 'Archive filename (optional — blank restores newest)'
-                        : 'Archive filename (optional — blank checks newest)'}
+                      {type === 'download_backup'
+                        ? 'Archive filename'
+                        : type === 'restore'
+                          ? 'Archive filename (optional — blank restores newest)'
+                          : 'Archive filename (optional — blank checks newest)'}
                     </Label>
                     <Input id="cmd-file" value={filename} onChange={(e) => setFilename(e.target.value)} placeholder="user_backup_full_....tar.gz" />
                   </div>

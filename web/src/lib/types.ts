@@ -279,6 +279,7 @@ export interface CommandInput {
   filename?: string;
   spec?: Record<string, unknown>;
   service?: string;
+  server_id?: string;
 }
 
 export interface Run {

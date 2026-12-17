@@ -32,6 +32,9 @@ type Adapter interface {
 	UpdateSettings(ctx context.Context, softEmail, backupDataPath string) error
 	CheckRestore(ctx context.Context, user, filename string) (RestoreCheckResult, error)
 	Restore(ctx context.Context, user, filename string) (RestoreResult, error)
+	// DownloadBackup fetches one archive via the local WHM session bridge and
+	// returns the path of a temp file (caller removes it).
+	DownloadBackup(ctx context.Context, user, filename, serverID string) (string, error)
 }
 
 // Real is the real Backuply adapter (CLI + optional API + read-only SQLite).

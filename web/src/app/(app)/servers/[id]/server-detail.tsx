@@ -78,10 +78,14 @@ function BackupsTab({
   server,
   canRestore,
   onRestore,
+  onDownload,
+  downloading,
 }: {
   server: Server;
   canRestore: boolean;
   onRestore: (user: string, filename: string) => void;
+  onDownload?: (user: string, filename: string) => void;
+  downloading?: string | null;
 }) {
   const [user, setUser] = React.useState('');
   const [kind, setKind] = React.useState('');
@@ -175,9 +179,21 @@ function BackupsTab({
                     <td className="px-3 py-2 whitespace-nowrap tabular">{r.size_human || (r.size ? fmtBytes(r.size) : '—')}</td>
                     <td className="px-3 py-2">
                       {canRestore ? (
-                        <Button size="sm" variant="outline" onClick={() => onRestore(r.user, r.filename)} disabled={!server.last_seen_at}>
-                          Restore
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          <Button size="sm" variant="outline" onClick={() => onRestore(r.user, r.filename)} disabled={!server.last_seen_at}>
+                            Restore
+                          </Button>
+                          {onDownload && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => onDownload(r.user, r.filename)}
+                              disabled={!server.last_seen_at || !!downloading}
+                            >
+                              {downloading === r.filename ? 'Preparing…' : 'Download'}
+                            </Button>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-xs text-muted-foreground">admin only</span>
                       )}
@@ -809,6 +825,39 @@ export function ServerDetail({ id }: { id: string }) {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not generate install command'),
   });
 
+  const [downloading, setDownloading] = React.useState<string | null>(null);
+  const startDownload = async (user: string, filename: string) => {
+    if (downloading) return;
+    setDownloading(filename);
+    try {
+      const res = await api.createCommand(s.id, { type: 'download_backup', user, filename, server_id: '-1' });
+      const id = res.command.id;
+      const deadline = Date.now() + 240000;
+      for (;;) {
+        const list = await api.commands(s.id);
+        const c = list.commands.find((x) => x.id === id);
+        if (c && ['succeeded', 'failed', 'rejected', 'cancelled', 'expired'].includes(c.status)) {
+          if (c.status === 'succeeded') {
+            window.location.assign(`/api/v1/downloads/${id}`);
+          } else {
+            toast.error(c.error || `Download ${c.status}`);
+          }
+          break;
+        }
+        if (Date.now() > deadline) {
+          toast.error('Download is still running — follow it on the Commands tab.');
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+      setDownloading(null);
+      void qc.invalidateQueries({ queryKey: ['commands'] });
+    } catch (e) {
+      setDownloading(null);
+      toast.error(e instanceof ApiError ? e.message : 'Could not start the download');
+    }
+  };
+
   const openCommand = (type: string, defaults?: { user?: string; filename?: string; jobName?: string }) => {
     setCmdDefaultType(type);
     setCmdDefaultUser(defaults?.user);
@@ -1190,7 +1239,13 @@ export function ServerDetail({ id }: { id: string }) {
       {tab === 'users' && <UsersTab server={s} canWrite={canOperate} onViewBackups={() => setTab('inventory')} />}
 
       {tab === 'backups' && (
-        <BackupsTab server={s} canRestore={isAdmin} onRestore={(u, f) => openCommand('restore', { user: u, filename: f })} />
+        <BackupsTab
+          server={s}
+          canRestore={isAdmin}
+          onRestore={(u, f) => openCommand('restore', { user: u, filename: f })}
+          onDownload={isAdmin ? startDownload : undefined}
+          downloading={downloading}
+        />
       )}
 
       {tab === 'jobs' && (

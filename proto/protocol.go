@@ -28,6 +28,7 @@ const (
 	CmdCollectState   = "collect_state"
 	CmdRestoreCheck   = "restore_check"
 	CmdRestore        = "restore"
+	CmdDownloadBackup = "download_backup"
 )
 
 var allowedCommandTypes = map[string]bool{
@@ -45,6 +46,7 @@ var allowedCommandTypes = map[string]bool{
 	CmdCollectState:   true,
 	CmdRestoreCheck:   true,
 	CmdRestore:        true,
+	CmdDownloadBackup: true,
 }
 
 // AllowedCommandTypes returns the whitelisted command types.
@@ -64,6 +66,7 @@ func AllowedCommandTypes() []string {
 		CmdCollectState,
 		CmdRestoreCheck,
 		CmdRestore,
+		CmdDownloadBackup,
 	}
 }
 

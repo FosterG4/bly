@@ -197,6 +197,7 @@ func (h *Hub) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /agent/v1/enroll", h.handleAgentEnroll)
 	mux.HandleFunc("POST /agent/v1/install-report", h.handleAgentInstallReport)
 	mux.HandleFunc("POST /agent/v1/metrics", h.handleAgentMetrics)
+	mux.HandleFunc("POST /agent/v1/downloads/{id}", withID(h.handleAgentDownloadUpload))
 
 	// One-command onboarding: installer script and agent binary (public; the
 	// one-time token gates enrollment, not the download).

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -211,4 +212,42 @@ func (c *HubClient) VerifyCommands(commands []proto.SignedCommand) ([]proto.Sign
 		}
 	}
 	return ok, bad, nil
+}
+
+// UploadDownload streams a downloaded backup archive to the hub for the given
+// download_backup command. Uses the same mTLS client transport as other calls
+// but no overall timeout, since archives can be large.
+func (c *HubClient) UploadDownload(ctx context.Context, commandID, filename, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	url := strings.TrimRight(c.cfg.HubURL, "/") + "/agent/v1/downloads/" + commandID
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, f)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = st.Size()
+	req.Header.Set("Content-Type", "application/gzip")
+	req.Header.Set("X-Filename", filename)
+	req.Header.Set("X-Agent-Version", agentVersion)
+	if c.cfg.Token != "" {
+		req.Header.Set("X-Agent-Token", c.cfg.Token)
+	}
+	hc := &http.Client{Transport: c.http.Transport}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("hub upload returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return nil
 }
