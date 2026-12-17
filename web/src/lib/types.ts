@@ -280,6 +280,7 @@ export interface CommandInput {
   spec?: Record<string, unknown>;
   service?: string;
   server_id?: string;
+  destination_id?: string;
 }
 
 export interface Run {

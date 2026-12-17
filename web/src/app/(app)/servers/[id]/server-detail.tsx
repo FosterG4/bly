@@ -761,6 +761,7 @@ export function ServerDetail({ id }: { id: string }) {
   const [cmdDefaultUser, setCmdDefaultUser] = React.useState<string | undefined>(undefined);
   const [cmdDefaultFilename, setCmdDefaultFilename] = React.useState<string | undefined>(undefined);
   const [cmdDefaultJobName, setCmdDefaultJobName] = React.useState<string | undefined>(undefined);
+  const [cmdDefaultDestId, setCmdDefaultDestId] = React.useState<string | undefined>(undefined);
   const [jobDialog, setJobDialog] = React.useState<{ open: boolean; mode: JobDialogMode; job?: ActualJob }>({ open: false, mode: 'create' });
   const [bundleDialog, setBundleDialog] = React.useState(false);
   const [editDialog, setEditDialog] = React.useState(false);
@@ -858,11 +859,12 @@ export function ServerDetail({ id }: { id: string }) {
     }
   };
 
-  const openCommand = (type: string, defaults?: { user?: string; filename?: string; jobName?: string }) => {
+  const openCommand = (type: string, defaults?: { user?: string; filename?: string; jobName?: string; destinationId?: string }) => {
     setCmdDefaultType(type);
     setCmdDefaultUser(defaults?.user);
     setCmdDefaultFilename(defaults?.filename);
     setCmdDefaultJobName(defaults?.jobName);
+    setCmdDefaultDestId(defaults?.destinationId);
     setCmdDialog(true);
   };
 
@@ -1391,6 +1393,7 @@ export function ServerDetail({ id }: { id: string }) {
                         <th className="px-3 py-2 font-medium">Type</th>
                         <th className="px-3 py-2 font-medium">Location</th>
                         <th className="px-3 py-2 font-medium">ID</th>
+                        <th className="px-3 py-2 font-medium">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1400,6 +1403,20 @@ export function ServerDetail({ id }: { id: string }) {
                           <td className="px-3 py-2"><Badge tone="muted">{dst.type || 'unknown'}</Badge></td>
                           <td className="px-3 py-2 font-mono text-xs">{dst.location || '—'}</td>
                           <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{dst.id === '-1' ? 'local' : dst.id}</td>
+                          <td className="px-3 py-2">
+                            {dst.id !== '-1' && isAdmin ? (
+                              <div className="flex items-center gap-1.5">
+                                <Button size="sm" variant="outline" onClick={() => openCommand('test_destination', { destinationId: dst.id })}>
+                                  Test
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={() => openCommand('delete_destination', { destinationId: dst.id })}>
+                                  Delete
+                                </Button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -1747,7 +1764,7 @@ export function ServerDetail({ id }: { id: string }) {
         </DialogContent>
       </Dialog>
 
-      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} defaultFilename={cmdDefaultFilename} defaultJobName={cmdDefaultJobName} />
+      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} defaultFilename={cmdDefaultFilename} defaultJobName={cmdDefaultJobName} defaultDestinationId={cmdDefaultDestId} />
       <JobDialog
         open={jobDialog.open}
         onOpenChange={(v) => setJobDialog((d) => ({ ...d, open: v }))}

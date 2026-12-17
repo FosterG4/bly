@@ -123,6 +123,40 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		res.Status = "succeeded"
 		return res
 
+	case proto.CmdTestDestination:
+		dest := fmt.Sprint(args["destination_id"])
+		if dest == "" || dest == "<nil>" {
+			res.Error = "destination_id is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		out, terr := e.adapter.TestDestination(ctx, dest)
+		res.FinishedAt = time.Now().UTC()
+		if terr != nil {
+			res.Error = terr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = out
+		return res
+
+	case proto.CmdDeleteDestination:
+		dest := fmt.Sprint(args["destination_id"])
+		if dest == "" || dest == "<nil>" {
+			res.Error = "destination_id is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		out, derr := e.adapter.DeleteDestination(ctx, dest)
+		res.FinishedAt = time.Now().UTC()
+		if derr != nil {
+			res.Error = derr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = out
+		return res
+
 	case proto.CmdDownloadBackup:
 		user := fmt.Sprint(args["user"])
 		fn := fmt.Sprint(args["filename"])

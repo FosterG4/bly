@@ -14,39 +14,43 @@ const ProtocolVersion = "1"
 // Command types accepted from the hub. Both the hub (when enqueuing) and the
 // agent (when executing) enforce this whitelist.
 const (
-	CmdApplyTemplate  = "apply_template"
-	CmdBackupNow      = "backup_now"
-	CmdEnableJob      = "enable_job"
-	CmdDisableJob     = "disable_job"
-	CmdDeleteJob      = "delete_job"
-	CmdRunJob         = "run_job"
-	CmdSaveJob        = "save_job"
-	CmdRestartService = "restart_service"
-	CmdRefreshLicense = "refresh_license"
-	CmdUpdate         = "update"
-	CmdSettingsUpdate = "settings_update"
-	CmdCollectState   = "collect_state"
-	CmdRestoreCheck   = "restore_check"
-	CmdRestore        = "restore"
-	CmdDownloadBackup = "download_backup"
+	CmdApplyTemplate     = "apply_template"
+	CmdBackupNow         = "backup_now"
+	CmdEnableJob         = "enable_job"
+	CmdDisableJob        = "disable_job"
+	CmdDeleteJob         = "delete_job"
+	CmdRunJob            = "run_job"
+	CmdSaveJob           = "save_job"
+	CmdRestartService    = "restart_service"
+	CmdRefreshLicense    = "refresh_license"
+	CmdUpdate            = "update"
+	CmdSettingsUpdate    = "settings_update"
+	CmdCollectState      = "collect_state"
+	CmdRestoreCheck      = "restore_check"
+	CmdRestore           = "restore"
+	CmdDownloadBackup    = "download_backup"
+	CmdTestDestination   = "test_destination"
+	CmdDeleteDestination = "delete_destination"
 )
 
 var allowedCommandTypes = map[string]bool{
-	CmdApplyTemplate:  true,
-	CmdBackupNow:      true,
-	CmdEnableJob:      true,
-	CmdDisableJob:     true,
-	CmdDeleteJob:      true,
-	CmdRunJob:         true,
-	CmdSaveJob:        true,
-	CmdRestartService: true,
-	CmdRefreshLicense: true,
-	CmdUpdate:         true,
-	CmdSettingsUpdate: true,
-	CmdCollectState:   true,
-	CmdRestoreCheck:   true,
-	CmdRestore:        true,
-	CmdDownloadBackup: true,
+	CmdApplyTemplate:     true,
+	CmdBackupNow:         true,
+	CmdEnableJob:         true,
+	CmdDisableJob:        true,
+	CmdDeleteJob:         true,
+	CmdRunJob:            true,
+	CmdSaveJob:           true,
+	CmdRestartService:    true,
+	CmdRefreshLicense:    true,
+	CmdUpdate:            true,
+	CmdSettingsUpdate:    true,
+	CmdCollectState:      true,
+	CmdRestoreCheck:      true,
+	CmdRestore:           true,
+	CmdDownloadBackup:    true,
+	CmdTestDestination:   true,
+	CmdDeleteDestination: true,
 }
 
 // AllowedCommandTypes returns the whitelisted command types.
@@ -67,6 +71,8 @@ func AllowedCommandTypes() []string {
 		CmdRestoreCheck,
 		CmdRestore,
 		CmdDownloadBackup,
+		CmdTestDestination,
+		CmdDeleteDestination,
 	}
 }
 
@@ -77,7 +83,7 @@ func IsAllowedCommandType(typ string) bool {
 
 // DestructiveCommandTypes require an explicit two-step confirmation in the hub UI.
 func IsDestructiveCommandType(typ string) bool {
-	return typ == CmdUpdate || typ == CmdApplyTemplate || typ == CmdDeleteJob || typ == CmdRestore || typ == CmdRestartService
+	return typ == CmdUpdate || typ == CmdApplyTemplate || typ == CmdDeleteJob || typ == CmdRestore || typ == CmdRestartService || typ == CmdDeleteDestination
 }
 
 type License struct {

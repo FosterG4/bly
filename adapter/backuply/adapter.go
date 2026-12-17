@@ -35,6 +35,9 @@ type Adapter interface {
 	// DownloadBackup fetches one archive via the local WHM session bridge and
 	// returns the path of a temp file (caller removes it).
 	DownloadBackup(ctx context.Context, user, filename, serverID string) (string, error)
+	// Remote backup destination management (panel HTTP bridge).
+	TestDestination(ctx context.Context, destID string) (string, error)
+	DeleteDestination(ctx context.Context, destID string) (string, error)
 }
 
 // Real is the real Backuply adapter (CLI + optional API + read-only SQLite).

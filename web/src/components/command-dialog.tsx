@@ -11,13 +11,15 @@ import { Dialog, DialogContent } from './ui/dialog';
 import { Input, Label, Select } from './ui/input';
 import { Notice } from './ui/feedback';
 
-const DESTRUCTIVE = new Set(['update', 'apply_template', 'delete_job', 'restore']);
+const DESTRUCTIVE = new Set(['update', 'apply_template', 'delete_job', 'restore', 'delete_destination']);
 
 const COMMAND_LABELS: Record<string, string> = {
   backup_now: 'Backup now',
   restore_check: 'Restore check (verify newest archive)',
   restore: 'Restore backup (destructive)',
   download_backup: 'Download backup',
+  test_destination: 'Test backup server connection',
+  delete_destination: 'Delete backup server (destructive)',
   collect_state: 'Collect state',
   refresh_license: 'Refresh license',
   enable_job: 'Enable job',
@@ -38,6 +40,7 @@ export function CommandDialog({
   defaultUser,
   defaultFilename,
   defaultJobName,
+  defaultDestinationId,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -47,6 +50,7 @@ export function CommandDialog({
   defaultUser?: string;
   defaultFilename?: string;
   defaultJobName?: string;
+  defaultDestinationId?: string;
 }) {
   const { me } = useAuth();
   const qc = useQueryClient();
@@ -59,6 +63,7 @@ export function CommandDialog({
   const [user, setUser] = React.useState(defaultUser ?? '');
   const [filename, setFilename] = React.useState(defaultFilename ?? '');
   const [jobName, setJobName] = React.useState(defaultJobName ?? '');
+  const [destId, setDestId] = React.useState(defaultDestinationId ?? '');
   const [templateId, setTemplateId] = React.useState('');
   const [softEmail, setSoftEmail] = React.useState('');
   const [backupPath, setBackupPath] = React.useState('');
@@ -70,9 +75,10 @@ export function CommandDialog({
       setUser(defaultUser ?? '');
       setFilename(defaultFilename ?? '');
       setJobName(defaultJobName ?? '');
+      setDestId(defaultDestinationId ?? '');
       setError('');
     }
-  }, [open, defaultType, defaultUser, defaultFilename, defaultJobName, available]);
+  }, [open, defaultType, defaultUser, defaultFilename, defaultJobName, defaultDestinationId, available]);
 
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api.templates(), enabled: open && type === 'apply_template' });
 
@@ -108,6 +114,9 @@ export function CommandDialog({
     } else if (type === 'apply_template') {
       if (!templateId) return setError('Template is required');
       input.template_id = templateId;
+    } else if (type === 'test_destination' || type === 'delete_destination') {
+      if (!/^[1-9][0-9]{0,9}$/.test(destId.trim())) return setError('Destination ID must be a positive integer');
+      input.destination_id = destId.trim();
     } else if (type === 'settings_update') {
       if (!softEmail.trim()) return setError('Admin email is required');
       input.soft_email = softEmail.trim();
@@ -167,6 +176,15 @@ export function CommandDialog({
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </Select>
+              </div>
+            )}
+            {(type === 'test_destination' || type === 'delete_destination') && (
+              <div>
+                <Label htmlFor="cmd-dest">Backup server ID</Label>
+                <Input id="cmd-dest" value={destId} onChange={(e) => setDestId(e.target.value)} placeholder="2" />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Remote destination id from the Destinations card (local is -1). Deletion asks for confirmation and removes backups stored on that destination.
+                </p>
               </div>
             )}
             {type === 'settings_update' && (

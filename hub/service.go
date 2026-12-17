@@ -747,6 +747,7 @@ type CommandInput struct {
 	Spec           map[string]any `json:"spec,omitempty"`
 	Service        string         `json:"service,omitempty"`
 	ServerID       string         `json:"server_id,omitempty"`
+	DestinationID  string         `json:"destination_id,omitempty"`
 }
 
 // restartableServices is the allowlist for restart_service (hub side). The
@@ -836,6 +837,12 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 		if f := strings.TrimSpace(in.Filename); f != "" {
 			args["filename"] = f
 		}
+	case proto.CmdTestDestination, proto.CmdDeleteDestination:
+		dest := strings.TrimSpace(in.DestinationID)
+		if !downloadServerIDRe.MatchString(dest) || strings.HasPrefix(dest, "-") || dest == "0" {
+			return Command{}, errBadRequest("validation", "destination_id must be a positive remote backup server id for "+typ)
+		}
+		args["destination_id"] = dest
 	case proto.CmdDownloadBackup:
 		user := strings.TrimSpace(in.User)
 		if user == "" || !backupDownloadUserRe.MatchString(user) {

@@ -1,0 +1,287 @@
+package backuply
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Backuply panel HTTP bridge (WHM session) for destination test and delete.
+// Verified on 1.3.8:
+//   - POST index.php?act=add_backup_server&edit_backup_server=1&conn_check=1
+//     with server_id + form fields -> body starts "1" (ok) or "0" (failed)
+//   - POST index.php?act=backup_servers&api=json server_ids=<id>[&del_backup_servers=1]
+//     -> {"done":{"msg":"Backup Server removed succesfully"}}
+
+var destinationIDRe = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
+
+type panelBridge struct {
+	client *http.Client
+	tr     *http.Transport
+	base   string
+}
+
+// openPanelBridge creates a fresh WHM session and returns an authenticated
+// local client for the Backuply admin panel. Session URL/token stay in memory.
+func (r *Real) openPanelBridge(ctx context.Context) (*panelBridge, error) {
+	bin := r.opts.Whmapi1Bin
+	if bin == "" {
+		bin = "whmapi1"
+	}
+	out, stderr, err := r.opts.Exec(ctx, bin, "create_user_session", "user=root", "service=whostmgrd", "--output=json")
+	if err != nil {
+		return nil, fmt.Errorf("backuply: create WHM session: %w: %s", err, truncate(strings.TrimSpace(stderr), 300))
+	}
+	var sess struct {
+		Metadata struct {
+			Result int `json:"result"`
+		} `json:"metadata"`
+		Data struct {
+			URL   string `json:"url"`
+			Token string `json:"cp_security_token"`
+		} `json:"data"`
+	}
+	if jerr := json.Unmarshal([]byte(out), &sess); jerr != nil || sess.Data.URL == "" || sess.Metadata.Result != 1 {
+		return nil, errors.New("backuply: unexpected create_user_session response")
+	}
+	startURL, perr := url.Parse(sess.Data.URL)
+	if perr != nil || startURL.Hostname() == "" {
+		return nil, errors.New("backuply: invalid WHM session URL")
+	}
+	host := startURL.Hostname()
+	port := startURL.Port()
+	if port == "" {
+		port = "2087"
+	}
+	pool, _ := x509.SystemCertPool()
+	if pool == nil {
+		pool = x509.NewCertPool()
+	}
+	caFile := r.opts.APICAFile
+	if caFile == "" {
+		caFile = "/var/cpanel/ssl/cpanel/cpanel.pem"
+	}
+	if pem, rerr := os.ReadFile(caFile); rerr == nil {
+		pool.AppendCertsFromPEM(pem)
+	}
+	dialAddr := net.JoinHostPort("127.0.0.1", port)
+	tr := &http.Transport{
+		Proxy: nil,
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    pool,
+			ServerName: host,
+		},
+		DialContext: func(dctx context.Context, network, _ string) (net.Conn, error) {
+			d := &net.Dialer{Timeout: 15 * time.Second}
+			return d.DialContext(dctx, "tcp", dialAddr)
+		},
+		ResponseHeaderTimeout: 120 * time.Second,
+	}
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Transport: tr, Jar: jar, Timeout: 120 * time.Second}
+	loginReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sess.Data.URL, nil)
+	if err != nil {
+		tr.CloseIdleConnections()
+		return nil, err
+	}
+	loginResp, err := client.Do(loginReq)
+	if err != nil {
+		tr.CloseIdleConnections()
+		return nil, fmt.Errorf("backuply: WHM session login: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(loginResp.Body, 1<<20))
+	_ = loginResp.Body.Close()
+	if loginResp.StatusCode >= 400 {
+		tr.CloseIdleConnections()
+		return nil, fmt.Errorf("backuply: WHM session login returned HTTP %d", loginResp.StatusCode)
+	}
+	prefix := strings.TrimSuffix(strings.TrimSuffix(startURL.Path, "/"), "/login")
+	base := "https://" + net.JoinHostPort(host, port) + prefix + "/cgi/backuply/index.php"
+	return &panelBridge{client: client, tr: tr, base: base}, nil
+}
+
+func (p *panelBridge) Close() { p.tr.CloseIdleConnections() }
+
+func (p *panelBridge) get(ctx context.Context, query string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base+"?"+query, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return body, resp.StatusCode, rerr
+}
+
+func (p *panelBridge) postForm(ctx context.Context, query string, form url.Values) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.base+"?"+query, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return body, resp.StatusCode, rerr
+}
+
+// parseBackupServersJS extracts the `backup_servers = {...}` JSON object the
+// panel embeds on act=backup_servers. Values may contain credentials; the
+// caller must never log or return them.
+func parseBackupServersJS(page string) (map[string]map[string]any, error) {
+	idx := regexp.MustCompile(`backup_servers\s*=\s*\{`).FindStringIndex(page)
+	if idx == nil {
+		return nil, errors.New("backuply: backup servers data not found in panel page")
+	}
+	start := idx[1] - 1
+	dec := json.NewDecoder(strings.NewReader(page[start:]))
+	dec.UseNumber()
+	var out map[string]map[string]any
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("backuply: parse backup servers data: %w", err)
+	}
+	return out, nil
+}
+
+// TestDestination tests connection for an existing remote destination using
+// Backuply's own conn_check action with that destination's stored settings.
+func (r *Real) TestDestination(ctx context.Context, destID string) (string, error) {
+	destID = strings.TrimSpace(destID)
+	if !destinationIDRe.MatchString(destID) {
+		return "", errors.New("backuply: destination id must be a positive integer")
+	}
+	p, err := r.openPanelBridge(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer p.Close()
+	page, status, err := p.get(ctx, "act=backup_servers")
+	if err != nil || status != http.StatusOK {
+		return "", fmt.Errorf("backuply: load backup servers page failed (%v, HTTP %d)", err, status)
+	}
+	servers, err := parseBackupServersJS(string(page))
+	if err != nil {
+		return "", err
+	}
+	srv, ok := servers[destID]
+	if !ok {
+		return "", fmt.Errorf("backuply: backup server %s not found", destID)
+	}
+	form := url.Values{}
+	form.Set("server_id", destID)
+	for k, v := range srv {
+		switch val := v.(type) {
+		case string:
+			form.Set(k, val)
+		case json.Number:
+			form.Set(k, val.String())
+		case bool:
+			if val {
+				form.Set(k, "1")
+			}
+		}
+	}
+	body, status, err := p.postForm(ctx, "act=add_backup_server&edit_backup_server=1&conn_check=1", form)
+	if err != nil {
+		return "", fmt.Errorf("backuply: connection test request: %w", err)
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("backuply: connection test returned HTTP %d", status)
+	}
+	text := strings.TrimSpace(string(body))
+	if strings.HasPrefix(text, "1") {
+		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "1"), ":"))
+		if msg == "" {
+			msg = "connection succeeded"
+		}
+		return truncate(msg, 300), nil
+	}
+	msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, "0"), ":"))
+	msg = strings.TrimSpace(plainPanelError(msg))
+	if msg == "" {
+		msg = "connection failed"
+	}
+	return "", errors.New("backuply: connection test failed: " + truncate(msg, 300))
+}
+
+// DeleteDestination removes a remote backup server via Backuply's panel
+// action. The caller (hub) requires an explicit confirm before this runs; the
+// panel's del_backup_servers flag is always sent so destinations holding
+// backups are removed too. Returns the panel's success message.
+func (r *Real) DeleteDestination(ctx context.Context, destID string) (string, error) {
+	destID = strings.TrimSpace(destID)
+	if !destinationIDRe.MatchString(destID) {
+		return "", errors.New("backuply: destination id must be a positive integer")
+	}
+	p, err := r.openPanelBridge(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer p.Close()
+	form := url.Values{}
+	form.Set("server_ids", destID)
+	form.Set("del_backup_servers", "1")
+	body, status, err := p.postForm(ctx, "act=backup_servers&api=json", form)
+	if err != nil {
+		return "", fmt.Errorf("backuply: delete destination request: %w", err)
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("backuply: delete destination returned HTTP %d", status)
+	}
+	var res struct {
+		Done struct {
+			Msg string `json:"msg"`
+		} `json:"done"`
+		Error json.RawMessage            `json:"error"`
+		List  map[string]json.RawMessage `json:"backup_servers"`
+	}
+	if jerr := json.Unmarshal(body, &res); jerr != nil {
+		return "", errors.New("backuply: delete destination returned an unexpected response")
+	}
+	if len(res.Error) > 0 && string(res.Error) != "null" && string(res.Error) != "[]" {
+		return "", fmt.Errorf("backuply: delete destination: %s", truncate(plainPanelError(string(res.Error)), 300))
+	}
+	if strings.TrimSpace(res.Done.Msg) == "" {
+		return "", errors.New("backuply: delete destination did not confirm success")
+	}
+	if res.List != nil {
+		if _, still := res.List[destID]; still {
+			return "", fmt.Errorf("backuply: destination %s still present after delete", destID)
+		}
+	}
+	return truncate(plainPanelError(strings.TrimSpace(res.Done.Msg)), 300), nil
+}
+
+func (f *Fake) TestDestination(ctx context.Context, destID string) (string, error) {
+	if !destinationIDRe.MatchString(strings.TrimSpace(destID)) {
+		return "", errors.New("fake: destination id must be a positive integer")
+	}
+	return "connection succeeded (fake)", nil
+}
+
+func (f *Fake) DeleteDestination(ctx context.Context, destID string) (string, error) {
+	if !destinationIDRe.MatchString(strings.TrimSpace(destID)) {
+		return "", errors.New("fake: destination id must be a positive integer")
+	}
+	return "backup server deleted (fake)", nil
+}
