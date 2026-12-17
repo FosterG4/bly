@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gbackup/gbackup/proto"
@@ -38,9 +39,16 @@ type Real struct {
 	api    *APIClient
 	sqlite sqliteInspector
 
-	lastCheckAt time.Time
-	lastCheckOk bool
+	lastCheckAt  time.Time
+	lastCheckOk  bool
 	lastCheckMsg string
+
+	// Inventory snapshot (accounts, restore points); see inventorySnapshot.
+	invMu      sync.Mutex
+	invAt      time.Time
+	invValid   bool
+	accounts   []proto.Account
+	restorePts []proto.RestorePoint
 }
 
 // NewReal builds a real adapter. Optional capabilities (API, SQLite, restic)
@@ -91,8 +99,8 @@ func (r *Real) restic(ctx context.Context, args ...string) (string, string, erro
 func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 	now := r.opts.Now()
 	rep := proto.Report{
-		CollectedAt: now,
-		Adapter:     proto.AdapterInfo{Name: "backuply", Version: AdapterVersion, Mode: "real"},
+		CollectedAt:  now,
+		Adapter:      proto.AdapterInfo{Name: "backuply", Version: AdapterVersion, Mode: "real"},
 		Capabilities: r.Capabilities(),
 	}
 	// Never fail the whole report because one probe failed.
@@ -153,7 +161,8 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 
 	// Jobs: prefer the Backuply CLI API (1.3.x `--api act=backup`); fall back
 	// to read-only SQLite when the API is not available.
-	if jobs, err := r.listJobs(ctx); err == nil {
+	if jobs, servers, err := r.listJobsWithServers(ctx); err == nil {
+		rep.Destinations = destinationsFromJobs(jobs, servers)
 		for _, jr := range jobs {
 			enabled := jr.Enabled
 			spec := map[string]any{}
@@ -188,6 +197,18 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 		}
 	} else {
 		warn("job listing unavailable: %v", err)
+	}
+
+	// Accounts, destinations and restore points (inventory). Restore point
+	// listing is cached by inventorySnapshot so it is not run every poll.
+	{
+		accts, dests, rps, invWarns := r.inventorySnapshot(ctx, rep.Destinations)
+		for _, w := range invWarns {
+			warn("%s", w)
+		}
+		rep.Accounts = accts
+		rep.Destinations = dests
+		rep.RestorePoints = rps
 	}
 
 	// Errors from logs.

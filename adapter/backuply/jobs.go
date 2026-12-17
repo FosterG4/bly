@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/gbackup/gbackup/proto"
 )
 
 // The Backuply 1.3.x CLI exposes the admin panel's job actions through
@@ -261,18 +265,23 @@ func atoiSafe(s string) int {
 // returns the jobs as an object keyed by record key (which may come back as a
 // list when indices are contiguous). Both shapes are handled.
 func (r *Real) listJobs(ctx context.Context) ([]jobRecord, error) {
+	jobs, _, err := r.listJobsWithServers(ctx)
+	return jobs, err
+}
+
+func (r *Real) listJobsWithServers(ctx context.Context) ([]jobRecord, map[string]backupServerLabel, error) {
 	out, stderr, err := r.run(ctx, "--api", "act=backup")
 	if err != nil {
-		return nil, fmt.Errorf("list jobs: %w: %s", err, truncate(strings.TrimSpace(stderr), 300))
+		return nil, nil, fmt.Errorf("list jobs: %w: %s", err, truncate(strings.TrimSpace(stderr), 300))
 	}
-	return parseJobList(out)
+	return parseJobListFull(out)
 }
 
 type jobRecord struct {
-	Key      string
+	Key        string
 	ScheduleID string
-	Name     string
-	Enabled  bool
+	Name       string
+	Enabled    bool
 	// BackupServerID is the numeric id Backuply stores for the job's backup
 	// server ("-1" local, "N" remote), resolved from the display label the
 	// CLI list prints ("Local (/backup)" or "NAME (path)"). Empty when unknown.
@@ -282,7 +291,67 @@ type jobRecord struct {
 }
 
 type backupServerLabel struct {
-	Name string `json:"name"`
+	Name           string `json:"name"`
+	Type           string `json:"type"`
+	BackupLocation string `json:"backup_location"`
+}
+
+// localPathFromLabel extracts the path from Backuply's "Local (/backup)" job
+// label; it returns "" when the label carries no path.
+func localPathFromLabel(label string) string {
+	l := strings.TrimSpace(label)
+	low := strings.ToLower(l)
+	if !strings.HasPrefix(low, "local (") || !strings.HasSuffix(l, ")") {
+		return ""
+	}
+	return strings.TrimSpace(l[len("local (") : len(l)-1])
+}
+
+// destinationsFromJobs builds the destination inventory: distinct local paths
+// used by local jobs plus every remote backup server from `--api act=backup`.
+// Only name/type/location are copied — the API response also contains
+// credentials (tokens, secrets) which must never leave the adapter.
+func destinationsFromJobs(jobs []jobRecord, servers map[string]backupServerLabel) []proto.Destination {
+	out := []proto.Destination{}
+	seenLocal := map[string]bool{}
+	for _, j := range jobs {
+		if j.BackupServerID != "-1" {
+			continue
+		}
+		p := localPathFromLabel(fmt.Sprint(j.Raw["backup_server"]))
+		if p == "" {
+			if v, ok := j.Raw["local_backup_path"]; ok && v != nil {
+				p = strings.TrimSpace(fmt.Sprint(v))
+			}
+		}
+		if p == "" || p == "<nil>" || seenLocal[p] {
+			continue
+		}
+		seenLocal[p] = true
+		out = append(out, proto.Destination{ID: "-1", Name: "Local", Type: "local", Location: p})
+	}
+	ids := make([]string, 0, len(servers))
+	for id := range servers {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(a, b int) bool {
+		na, ea := strconv.Atoi(ids[a])
+		nb, eb := strconv.Atoi(ids[b])
+		if ea == nil && eb == nil {
+			return na < nb
+		}
+		return ids[a] < ids[b]
+	})
+	for _, id := range ids {
+		sv := servers[id]
+		out = append(out, proto.Destination{
+			ID:       id,
+			Name:     strings.TrimSpace(sv.Name),
+			Type:     strings.TrimSpace(sv.Type),
+			Location: strings.TrimSpace(sv.BackupLocation),
+		})
+	}
+	return out
 }
 
 // resolveBackupServerID maps the display label printed by `backuply --api
@@ -307,15 +376,20 @@ func resolveBackupServerID(label string, servers map[string]backupServerLabel) s
 }
 
 func parseJobList(out string) ([]jobRecord, error) {
+	recs, _, err := parseJobListFull(out)
+	return recs, err
+}
+
+func parseJobListFull(out string) ([]jobRecord, map[string]backupServerLabel, error) {
 	var resp struct {
 		Jobs    json.RawMessage              `json:"list_autobackup_crons"`
 		Servers map[string]backupServerLabel `json:"backup_servers"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
-		return nil, fmt.Errorf("parse job list: %w", err)
+		return nil, nil, fmt.Errorf("parse job list: %w", err)
 	}
 	if len(resp.Jobs) == 0 || string(resp.Jobs) == "null" {
-		return nil, nil
+		return nil, resp.Servers, nil
 	}
 	var records []jobRecord
 	add := func(key string, raw map[string]any) {
@@ -354,16 +428,16 @@ func parseJobList(out string) ([]jobRecord, error) {
 				add(k, raw)
 			}
 		}
-		return records, nil
+		return records, resp.Servers, nil
 	}
 	var list []map[string]any
 	if err := json.Unmarshal(resp.Jobs, &list); err == nil {
 		for i, raw := range list {
 			add(fmt.Sprint(i), raw)
 		}
-		return records, nil
+		return records, resp.Servers, nil
 	}
-	return nil, errors.New("unrecognized job list shape")
+	return nil, nil, errors.New("unrecognized job list shape")
 }
 
 func normalizeJobSpec(raw map[string]any) map[string]any {

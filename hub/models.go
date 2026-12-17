@@ -10,45 +10,48 @@ type Client struct {
 }
 
 type Group struct {
-	ID       string `json:"id"`
-	ClientID string `json:"client_id"`
+	ID         string `json:"id"`
+	ClientID   string `json:"client_id"`
 	ClientName string `json:"client_name"`
-	Name     string `json:"name"`
+	Name       string `json:"name"`
 }
 
 type Server struct {
-	ID                 string         `json:"id"`
-	ClientID           string         `json:"client_id"`
-	ClientName         string         `json:"client_name"`
-	GroupID            string         `json:"group_id"`
-	GroupName          string         `json:"group_name"`
-	Name               string         `json:"name"`
-	Hostname           string         `json:"hostname"`
-	Status             string         `json:"status"`
-	LastSeenAt         *time.Time     `json:"last_seen_at"`
-	AgentVersion       string         `json:"agent_version"`
-	AdapterVersion     string         `json:"adapter_version"`
-	AdapterMode        string         `json:"adapter_mode"`
-	Capabilities       []string       `json:"capabilities"`
-	Inventory          map[string]any `json:"inventory"`
-	BackuplyVersion    string         `json:"backuply_version"`
-	Panel              string         `json:"panel"`
-	PanelVersion       string         `json:"panel_version"`
-	OS                 string         `json:"os"`
-	LicenseType        string         `json:"license_type"`
-	LicenseStatus      string         `json:"license_status"`
-	LicenseLicensedTo  string         `json:"license_licensed_to"`
-	LicenseValidTill   string         `json:"license_valid_till"`
-	BackupDataPath     string         `json:"backup_data_path"`
-	Disk               []map[string]any `json:"disk"`
-	Jobs               []map[string]any `json:"jobs"`
-	BackupStatusRaw    string         `json:"backup_status_raw"`
-	TaskDBRaw          string         `json:"task_db_raw"`
-	Restic             map[string]any `json:"restic"`
-	Errors             []map[string]any `json:"errors"`
-	Warnings           []string       `json:"warnings"`
-	HeartbeatHealthy   bool           `json:"heartbeat_healthy"`
-	HeartbeatAgeSec    int64          `json:"heartbeat_age_sec"`
+	ID                string           `json:"id"`
+	ClientID          string           `json:"client_id"`
+	ClientName        string           `json:"client_name"`
+	GroupID           string           `json:"group_id"`
+	GroupName         string           `json:"group_name"`
+	Name              string           `json:"name"`
+	Hostname          string           `json:"hostname"`
+	Status            string           `json:"status"`
+	LastSeenAt        *time.Time       `json:"last_seen_at"`
+	AgentVersion      string           `json:"agent_version"`
+	AdapterVersion    string           `json:"adapter_version"`
+	AdapterMode       string           `json:"adapter_mode"`
+	Capabilities      []string         `json:"capabilities"`
+	Inventory         map[string]any   `json:"inventory"`
+	BackuplyVersion   string           `json:"backuply_version"`
+	Panel             string           `json:"panel"`
+	PanelVersion      string           `json:"panel_version"`
+	OS                string           `json:"os"`
+	LicenseType       string           `json:"license_type"`
+	LicenseStatus     string           `json:"license_status"`
+	LicenseLicensedTo string           `json:"license_licensed_to"`
+	LicenseValidTill  string           `json:"license_valid_till"`
+	BackupDataPath    string           `json:"backup_data_path"`
+	Disk              []map[string]any `json:"disk"`
+	Accounts          []map[string]any `json:"accounts"`
+	Destinations      []map[string]any `json:"destinations"`
+	RestorePoints     []map[string]any `json:"restore_points"`
+	Jobs              []map[string]any `json:"jobs"`
+	BackupStatusRaw   string           `json:"backup_status_raw"`
+	TaskDBRaw         string           `json:"task_db_raw"`
+	Restic            map[string]any   `json:"restic"`
+	Errors            []map[string]any `json:"errors"`
+	Warnings          []string         `json:"warnings"`
+	HeartbeatHealthy  bool             `json:"heartbeat_healthy"`
+	HeartbeatAgeSec   int64            `json:"heartbeat_age_sec"`
 }
 
 type Template struct {
@@ -108,25 +111,25 @@ type Run struct {
 }
 
 type Command struct {
-	ID          string         `json:"id"`
-	ServerID    string         `json:"server_id"`
-	ServerName  string         `json:"server_name"`
-	Type        string         `json:"type"`
-	Args        map[string]any `json:"args"`
-	ArgsRaw     string         `json:"args_raw"`
-	Status      string         `json:"status"`
-	Confirmed   bool           `json:"confirmed"`
-	Signature   string         `json:"signature"`
-	KeyID       string         `json:"key_id"`
-	IssuedAt    *time.Time     `json:"issued_at"`
-	DispatchedAt *time.Time    `json:"dispatched_at"`
-	FinishedAt  *time.Time     `json:"finished_at"`
-	ExitCode    *int           `json:"exit_code"`
-	Output      string         `json:"output"`
-	Error       string         `json:"error"`
-	RequestedBy string         `json:"requested_by"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Destructive bool           `json:"destructive"`
+	ID           string         `json:"id"`
+	ServerID     string         `json:"server_id"`
+	ServerName   string         `json:"server_name"`
+	Type         string         `json:"type"`
+	Args         map[string]any `json:"args"`
+	ArgsRaw      string         `json:"args_raw"`
+	Status       string         `json:"status"`
+	Confirmed    bool           `json:"confirmed"`
+	Signature    string         `json:"signature"`
+	KeyID        string         `json:"key_id"`
+	IssuedAt     *time.Time     `json:"issued_at"`
+	DispatchedAt *time.Time     `json:"dispatched_at"`
+	FinishedAt   *time.Time     `json:"finished_at"`
+	ExitCode     *int           `json:"exit_code"`
+	Output       string         `json:"output"`
+	Error        string         `json:"error"`
+	RequestedBy  string         `json:"requested_by"`
+	CreatedAt    time.Time      `json:"created_at"`
+	Destructive  bool           `json:"destructive"`
 }
 
 type AuditEntry struct {
@@ -148,12 +151,12 @@ type DriftSummary struct {
 }
 
 type Alert struct {
-	Level     string `json:"level"`
-	Kind      string `json:"kind"`
-	ServerID  string `json:"server_id"`
-	Server    string `json:"server"`
-	Message   string `json:"message"`
-	Since     string `json:"since,omitempty"`
+	Level    string `json:"level"`
+	Kind     string `json:"kind"`
+	ServerID string `json:"server_id"`
+	Server   string `json:"server"`
+	Message  string `json:"message"`
+	Since    string `json:"since,omitempty"`
 }
 
 type DashboardData struct {

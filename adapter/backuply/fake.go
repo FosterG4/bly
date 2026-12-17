@@ -31,10 +31,10 @@ type Fake struct {
 
 func NewFake() *Fake {
 	return &Fake{
-		Version: "1.4.1",
-		License: proto.License{Type: "Premium", Status: "Active", LicensedTo: "demo-host.example.com"},
+		Version:  "1.4.1",
+		License:  proto.License{Type: "Premium", Status: "Active", LicensedTo: "demo-host.example.com"},
 		DataPath: "/backup",
-		Host: "demo-host",
+		Host:     "demo-host",
 		Jobs:     map[string]map[string]any{},
 		Enabled:  map[string]bool{},
 		Now:      time.Now,
@@ -62,6 +62,15 @@ func (f *Fake) CollectState(ctx context.Context) (proto.Report, error) {
 		Capabilities: f.Capabilities(),
 		BackupRuns:   append([]proto.BackupRun(nil), f.Runs...),
 		Errors:       append([]proto.LogError(nil), f.Errors...),
+		Accounts: []proto.Account{
+			{Username: "demo", Status: "Active", BackupsCount: 1},
+		},
+		Destinations: []proto.Destination{
+			{ID: "-1", Name: "Local", Type: "local", Location: f.DataPath},
+		},
+		RestorePoints: []proto.RestorePoint{
+			{User: "demo", Filename: "demo_backup_full_2026-12-16_01-00-00.tar.gz", Type: "full", BackupMethod: "compressed", Date: "2026-12-16", Tech: "tar", Size: 128 << 20, SizeHuman: "128 MB"},
+		},
 		Disk: []proto.DiskUsage{
 			{Path: f.DataPath, TotalBytes: 500 << 30, FreeBytes: 200 << 30, UsedBytes: 300 << 30},
 		},

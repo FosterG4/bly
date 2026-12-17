@@ -6,13 +6,13 @@ import (
 	"errors"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/gbackup/gbackup/proto"
+	"github.com/jackc/pgx/v5"
 )
 
 func scanServer(row pgx.Row) (*Server, error) {
 	var s Server
-	var inventory, disk, jobs, restic, errs, warnings []byte
+	var inventory, disk, jobs, restic, errs, warnings, accounts, destinations, restorePoints []byte
 	err := row.Scan(
 		&s.ID, &s.ClientID, &s.ClientName, &s.GroupID, &s.GroupName,
 		&s.Name, &s.Hostname, &s.Status, &s.LastSeenAt,
@@ -20,7 +20,7 @@ func scanServer(row pgx.Row) (*Server, error) {
 		&inventory, &s.BackuplyVersion, &s.Panel, &s.PanelVersion, &s.OS,
 		&s.LicenseType, &s.LicenseStatus, &s.LicenseLicensedTo, &s.LicenseValidTill,
 		&s.BackupDataPath, &disk, &jobs, &s.BackupStatusRaw, &s.TaskDBRaw,
-		&restic, &errs, &warnings,
+		&restic, &errs, &warnings, &accounts, &destinations, &restorePoints,
 	)
 	if err != nil {
 		return nil, err
@@ -30,6 +30,9 @@ func scanServer(row pgx.Row) (*Server, error) {
 	_ = json.Unmarshal(jobs, &s.Jobs)
 	_ = json.Unmarshal(errs, &s.Errors)
 	_ = json.Unmarshal(warnings, &s.Warnings)
+	_ = json.Unmarshal(accounts, &s.Accounts)
+	_ = json.Unmarshal(destinations, &s.Destinations)
+	_ = json.Unmarshal(restorePoints, &s.RestorePoints)
 	if len(restic) > 0 && string(restic) != "null" {
 		_ = json.Unmarshal(restic, &s.Restic)
 	}
@@ -41,6 +44,15 @@ func scanServer(row pgx.Row) (*Server, error) {
 	}
 	if s.Disk == nil {
 		s.Disk = []map[string]any{}
+	}
+	if s.Accounts == nil {
+		s.Accounts = []map[string]any{}
+	}
+	if s.Destinations == nil {
+		s.Destinations = []map[string]any{}
+	}
+	if s.RestorePoints == nil {
+		s.RestorePoints = []map[string]any{}
 	}
 	if s.Jobs == nil {
 		s.Jobs = []map[string]any{}
@@ -61,7 +73,8 @@ SELECT s.id::text, s.client_id::text, c.name, COALESCE(s.group_id::text,''), COA
        s.inventory, s.backuply_version, s.panel, s.panel_version, s.os,
        s.license_type, s.license_status, s.license_licensed_to, s.license_valid_till,
        s.backup_data_path, s.disk, s.jobs, s.backup_status_raw, s.task_db_raw,
-       s.restic, s.errors, s.warnings
+       s.restic, s.errors, s.warnings,
+       s.accounts, s.destinations, s.restore_points
 FROM servers s
 JOIN clients c ON c.id = s.client_id
 LEFT JOIN groups g ON g.id = s.group_id`

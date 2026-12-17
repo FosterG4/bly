@@ -123,6 +123,10 @@ func fakeExecutor(t *testing.T, calls *[][]string) ExecFunc {
 			return `{"summary":{"successful":1},"tasks":{"successful":[{"actid":3,"action":"creating_backup_demo","status_txt":"Completed","started":1797378234,"ended":1797378242,"status":100,"display_user":"demo","status_label":"SUCCESS"}]}}`, "", nil
 		case joined == "--check_task_db":
 			return "Task database: OK (0 pending, 0 running, 1 failed)\n", "", nil
+		case joined == "--list_accounts --json":
+			return `[{"username":"demo","status":"Active","backups_count":1}]`, "", nil
+		case joined == "--list_accounts --user=demo --json":
+			return `[{"filename":"demo_backup_full_2026-12-16_01-00-00.tar.gz","type":"full","backup_method":"compressed","date":"2026-12-16","tech":"tar","size":1024,"size_human":"1.00 KB"}]`, "", nil
 		case joined == "--api act=backup":
 			return `{"title":"Admin Panel","list_autobackup_crons":{"1":{"schedule_id":"uPWzBnq2","cron":"30 2 * * *","backup_name":"gbtest1","backup_method":"compressed","backup_server":"Local (\/backup)","type":"full","local_backup_path":"\/backup","selected_users":"all","schedule_status":1}}}`, "", nil
 		case strings.HasPrefix(joined, "--api act=add_backup"):

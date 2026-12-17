@@ -14,17 +14,17 @@ const ProtocolVersion = "1"
 // Command types accepted from the hub. Both the hub (when enqueuing) and the
 // agent (when executing) enforce this whitelist.
 const (
-	CmdApplyTemplate = "apply_template"
-	CmdBackupNow     = "backup_now"
-	CmdEnableJob     = "enable_job"
-	CmdDisableJob    = "disable_job"
-	CmdDeleteJob     = "delete_job"
+	CmdApplyTemplate  = "apply_template"
+	CmdBackupNow      = "backup_now"
+	CmdEnableJob      = "enable_job"
+	CmdDisableJob     = "disable_job"
+	CmdDeleteJob      = "delete_job"
 	CmdRefreshLicense = "refresh_license"
-	CmdUpdate        = "update"
+	CmdUpdate         = "update"
 	CmdSettingsUpdate = "settings_update"
-	CmdCollectState  = "collect_state"
-	CmdRestoreCheck  = "restore_check"
-	CmdRestore       = "restore"
+	CmdCollectState   = "collect_state"
+	CmdRestoreCheck   = "restore_check"
+	CmdRestore        = "restore"
 )
 
 var allowedCommandTypes = map[string]bool{
@@ -142,20 +142,52 @@ type AdapterInfo struct {
 	Mode    string `json:"mode,omitempty"` // real | fake
 }
 
+// Account is a hosting account reported by `backuply --list_accounts --json`.
+type Account struct {
+	Username     string `json:"username"`
+	Status       string `json:"status,omitempty"`
+	BackupsCount int    `json:"backups_count"`
+}
+
+// Destination is a Backuply backup destination: the local path (-1) or a
+// configured remote backup server. Credentials are never included.
+type Destination struct {
+	ID       string `json:"id"` // "-1" local, otherwise Backuply server id
+	Name     string `json:"name"`
+	Type     string `json:"type,omitempty"`
+	Location string `json:"location,omitempty"`
+}
+
+// RestorePoint is one backup archive listed for an account
+// (`backuply --list_accounts --user=U --json`).
+type RestorePoint struct {
+	User         string `json:"user"`
+	Filename     string `json:"filename"`
+	Type         string `json:"type,omitempty"`
+	BackupMethod string `json:"backup_method,omitempty"`
+	Date         string `json:"date,omitempty"`
+	Tech         string `json:"tech,omitempty"`
+	Size         int64  `json:"size,omitempty"`
+	SizeHuman    string `json:"size_human,omitempty"`
+}
+
 // Report is the actual state pushed by an agent.
 type Report struct {
-	CollectedAt     time.Time       `json:"collected_at"`
-	Inventory       Inventory       `json:"inventory"`
-	Disk            []DiskUsage     `json:"disk,omitempty"`
-	Jobs            []ActualJob     `json:"jobs,omitempty"`
-	BackupRuns      []BackupRun     `json:"backup_runs,omitempty"`
-	BackupStatusRaw string          `json:"backup_status_raw,omitempty"`
-	Errors          []LogError      `json:"errors,omitempty"`
-	Restic          *ResticSummary  `json:"restic,omitempty"`
-	TaskDBRaw       string          `json:"task_db_raw,omitempty"`
-	Adapter         AdapterInfo     `json:"adapter"`
-	Capabilities    []string        `json:"capabilities,omitempty"`
-	Warnings        []string        `json:"warnings,omitempty"`
+	CollectedAt     time.Time      `json:"collected_at"`
+	Inventory       Inventory      `json:"inventory"`
+	Disk            []DiskUsage    `json:"disk,omitempty"`
+	Accounts        []Account      `json:"accounts,omitempty"`
+	Destinations    []Destination  `json:"destinations,omitempty"`
+	RestorePoints   []RestorePoint `json:"restore_points,omitempty"`
+	Jobs            []ActualJob    `json:"jobs,omitempty"`
+	BackupRuns      []BackupRun    `json:"backup_runs,omitempty"`
+	BackupStatusRaw string         `json:"backup_status_raw,omitempty"`
+	Errors          []LogError     `json:"errors,omitempty"`
+	Restic          *ResticSummary `json:"restic,omitempty"`
+	TaskDBRaw       string         `json:"task_db_raw,omitempty"`
+	Adapter         AdapterInfo    `json:"adapter"`
+	Capabilities    []string       `json:"capabilities,omitempty"`
+	Warnings        []string       `json:"warnings,omitempty"`
 }
 
 type SyncRequest struct {

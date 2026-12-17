@@ -408,6 +408,9 @@ components:
         license_valid_till: { type: string }
         backup_data_path: { type: string }
         disk: { type: array, items: { type: object, additionalProperties: true } }
+        accounts: { type: array, items: { type: object, additionalProperties: true } }
+        destinations: { type: array, items: { type: object, additionalProperties: true } }
+        restore_points: { type: array, items: { type: object, additionalProperties: true } }
         jobs: { type: array, items: { type: object, additionalProperties: true } }
         backup_status_raw: { type: string }
         task_db_raw: { type: string }

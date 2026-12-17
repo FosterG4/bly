@@ -220,6 +220,10 @@ through `backuply --api`, with JSON responses, so the agent does not need the HT
 
 Important details discovered:
 
+- Inventory: accounts (`backuply --list_accounts --json`), destinations (local job paths + `backup_servers` from
+  `--api act=backup`, name/type/location only — credentials are never copied into the report) and restore points
+  (`backuply --list_accounts --user=U --json` per account). Restore points are re-listed at most every 60s
+  (`Options.InventoryEvery`); jobs, accounts and runs refresh on every poll.
 - Backuply identifies jobs by their **record key** (position in `/var/backuply/conf/backup.json`, re-indexed as a list after edits), **not** by `schedule_id`. The adapter resolves `job_name` → key by listing jobs first.
 - `schedule_type` is `daily`, `weekly`, `monthly`, `hourly`, or `custom` with `minute/hour/day/month/weekday` cron fields; the `backup_scheme=1&daily=1&hrs=..&mins=..` form from the UI docs is rejected by the CLI with "must select at least one option".
 - `backup_status --all --json` returns tasks grouped in `tasks.successful/failed/...` with unix timestamps; parsed into runs.

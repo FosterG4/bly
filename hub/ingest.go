@@ -21,6 +21,9 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 	jobsJSON, _ := json.Marshal(rep.Jobs)
 	errsJSON, _ := json.Marshal(rep.Errors)
 	warnsJSON, _ := json.Marshal(rep.Warnings)
+	accountsJSON, _ := json.Marshal(rep.Accounts)
+	destinationsJSON, _ := json.Marshal(rep.Destinations)
+	restorePointsJSON, _ := json.Marshal(rep.RestorePoints)
 	if rep.Disk == nil {
 		diskJSON = []byte("[]")
 	}
@@ -32,6 +35,15 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 	}
 	if rep.Warnings == nil {
 		warnsJSON = []byte("[]")
+	}
+	if rep.Accounts == nil {
+		accountsJSON = []byte("[]")
+	}
+	if rep.Destinations == nil {
+		destinationsJSON = []byte("[]")
+	}
+	if rep.RestorePoints == nil {
+		restorePointsJSON = []byte("[]")
 	}
 	if rep.Capabilities == nil {
 		rep.Capabilities = []string{}
@@ -68,6 +80,9 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 			restic = $22,
 			errors = $23,
 			warnings = $24,
+			accounts = $25,
+			destinations = $26,
+			restore_points = $27,
 			updated_at = now()
 		WHERE id = $1`,
 		serverID, rep.Inventory.Hostname, now, agentVersion, rep.Adapter.Version, rep.Adapter.Mode,
@@ -75,7 +90,7 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 		rep.Inventory.BackuplyVersion, rep.Inventory.Panel, rep.Inventory.PanelVersion, rep.Inventory.OS,
 		rep.Inventory.License.Type, rep.Inventory.License.Status, rep.Inventory.License.LicensedTo, rep.Inventory.License.ValidTill,
 		rep.Inventory.BackupDataPath, diskJSON, jobsJSON, rep.BackupStatusRaw, rep.TaskDBRaw,
-		resticJSON, errsJSON, warnsJSON,
+		resticJSON, errsJSON, warnsJSON, accountsJSON, destinationsJSON, restorePointsJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("update server state: %w", err)

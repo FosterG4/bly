@@ -41,6 +41,30 @@ export interface DiskUsage {
   used_bytes: number;
 }
 
+export interface InventoryAccount {
+  username: string;
+  status?: string;
+  backups_count: number;
+}
+
+export interface InventoryDestination {
+  id: string;
+  name: string;
+  type?: string;
+  location?: string;
+}
+
+export interface RestorePoint {
+  user: string;
+  filename: string;
+  type?: string;
+  backup_method?: string;
+  date?: string;
+  tech?: string;
+  size?: number;
+  size_human?: string;
+}
+
 export interface ActualJob {
   key?: string;
   name: string;
@@ -87,6 +111,9 @@ export interface Server {
   license_valid_till: string;
   backup_data_path: string;
   disk: DiskUsage[];
+  accounts: InventoryAccount[];
+  destinations: InventoryDestination[];
+  restore_points: RestorePoint[];
   jobs: ActualJob[];
   backup_status_raw: string;
   task_db_raw: string;

@@ -35,7 +35,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { Command, Server } from '@/lib/types';
 
-const TABS = ['overview', 'jobs', 'runs', 'commands'] as const;
+const TABS = ['overview', 'jobs', 'inventory', 'runs', 'commands'] as const;
 type Tab = (typeof TABS)[number];
 
 function Pre({ text }: { text: string }) {
@@ -335,7 +335,15 @@ export function ServerDetail({ id }: { id: string }) {
               tab === t ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
-            {t === 'jobs' ? 'Jobs' : t === 'runs' ? 'Runs' : t === 'commands' ? `Commands (${d.commands.length})` : 'Overview'}
+            {t === 'jobs'
+              ? 'Jobs'
+              : t === 'inventory'
+                ? `Inventory (${s.accounts.length})`
+                : t === 'runs'
+                  ? 'Runs'
+                  : t === 'commands'
+                    ? `Commands (${d.commands.length})`
+                    : 'Overview'}
           </button>
         ))}
       </div>
@@ -574,6 +582,117 @@ export function ServerDetail({ id }: { id: string }) {
             )}
           </CardContent>
         </Card>
+      )}
+
+      {tab === 'inventory' && (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Accounts</CardTitle>
+              <CardDescription>Accounts reported by Backuply (`backuply --list_accounts --json`)</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {s.accounts.length === 0 ? (
+                <EmptyState title="No accounts reported" description="The agent lists accounts with `backuply --list_accounts --json`." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <th className="px-4 py-2 font-medium">Username</th>
+                        <th className="px-3 py-2 font-medium">Status</th>
+                        <th className="px-3 py-2 text-right font-medium">Backups</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.accounts.map((a) => (
+                        <tr key={a.username} className="border-b border-border last:border-0">
+                          <td className="px-4 py-2 font-medium">{a.username}</td>
+                          <td className="px-3 py-2">{a.status || '—'}</td>
+                          <td className="px-3 py-2 text-right tabular">{a.backups_count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Destinations</CardTitle>
+              <CardDescription>Backuply destinations: local path and remote servers (credentials are never collected)</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {s.destinations.length === 0 ? (
+                <EmptyState title="No destinations reported" description="Destinations come from the Backuply job API and local job paths." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <th className="px-4 py-2 font-medium">Name</th>
+                        <th className="px-3 py-2 font-medium">Type</th>
+                        <th className="px-3 py-2 font-medium">Location</th>
+                        <th className="px-3 py-2 font-medium">ID</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.destinations.map((dst) => (
+                        <tr key={`${dst.id}-${dst.location ?? dst.name}`} className="border-b border-border last:border-0">
+                          <td className="px-4 py-2 font-medium">{dst.name}</td>
+                          <td className="px-3 py-2"><Badge tone="muted">{dst.type || 'unknown'}</Badge></td>
+                          <td className="px-3 py-2 font-mono text-xs">{dst.location || '—'}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{dst.id === '-1' ? 'local' : dst.id}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Restore points</CardTitle>
+              <CardDescription>Backup archives Backuply reports for each account (`backuply --list_accounts --user=U --json`)</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {s.restore_points.length === 0 ? (
+                <EmptyState title="No restore points reported" description="Restore points come from the Backuply account backup list." />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <th className="px-4 py-2 font-medium">Account</th>
+                        <th className="px-3 py-2 font-medium">Filename</th>
+                        <th className="px-3 py-2 font-medium">Type</th>
+                        <th className="px-3 py-2 font-medium">Method</th>
+                        <th className="px-3 py-2 font-medium">Date</th>
+                        <th className="px-3 py-2 text-right font-medium">Size</th>
+                        <th className="px-3 py-2 font-medium">Tech</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.restore_points.map((rp) => (
+                        <tr key={`${rp.user}-${rp.filename}`} className="border-b border-border last:border-0">
+                          <td className="px-4 py-2 font-medium">{rp.user}</td>
+                          <td className="px-3 py-2 max-w-[320px] truncate font-mono text-[11px]" title={rp.filename}>{rp.filename}</td>
+                          <td className="px-3 py-2">{rp.type || '—'}</td>
+                          <td className="px-3 py-2">{rp.backup_method || '—'}</td>
+                          <td className="px-3 py-2 tabular">{rp.date || '—'}</td>
+                          <td className="px-3 py-2 text-right tabular">{rp.size_human || (rp.size ? fmtBytes(rp.size) : '—')}</td>
+                          <td className="px-3 py-2">{rp.tech || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {tab === 'runs' && (

@@ -43,14 +43,14 @@ type Options struct {
 
 	// Admin API (used ONLY by the co-located agent; the API key is restricted
 	// to 127.0.0.1 in the Backuply panel).
-	APIURL   string // BACKUPLY_API_URL, e.g. https://127.0.0.1:2087/backuply/index.php
-	APIUser  string // BACKUPLY_API_USER (default "root")
-	APIKey   string // BACKUPLY_API_KEY
+	APIURL    string // BACKUPLY_API_URL, e.g. https://127.0.0.1:2087/backuply/index.php
+	APIUser   string // BACKUPLY_API_USER (default "root")
+	APIKey    string // BACKUPLY_API_KEY
 	APICAFile string // BACKUPLY_API_CA — optional PEM CA for the local panel cert
 
 	// Restic integrity checks. Empty repo disables them.
-	ResticRepo     string // BACKUPLY_RESTIC_REPO
-	ResticPassword string // BACKUPLY_RESTIC_PASSWORD
+	ResticRepo          string        // BACKUPLY_RESTIC_REPO
+	ResticPassword      string        // BACKUPLY_RESTIC_PASSWORD
 	ResticCheckInterval time.Duration // default 6h
 
 	// SQLite database path for read-only job discovery.
@@ -59,6 +59,10 @@ type Options struct {
 	// Timeout for a single CLI invocation (default 2 minutes; backups may run
 	// asynchronously via Backuply so this only waits for command acceptance).
 	CommandTimeout time.Duration
+
+	// InventoryEvery bounds how often accounts/restore points are re-listed
+	// (restore points cost one backuply call per account); default 60s.
+	InventoryEvery time.Duration
 
 	// Now is injectable for tests.
 	Now func() time.Time
@@ -85,6 +89,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.CommandTimeout <= 0 {
 		o.CommandTimeout = 2 * time.Minute
+	}
+	if o.InventoryEvery <= 0 {
+		o.InventoryEvery = 60 * time.Second
 	}
 	if o.Now == nil {
 		o.Now = time.Now

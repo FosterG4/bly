@@ -163,6 +163,39 @@ components:
         disk:
           type: array
           items: { $ref: '#/components/schemas/DiskUsage' }
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [username]
+            properties:
+              username: { type: string }
+              status: { type: string }
+              backups_count: { type: integer }
+        destinations:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, description: '"-1" is the local destination, otherwise the Backuply backup server id' }
+              name: { type: string }
+              type: { type: string }
+              location: { type: string }
+        restore_points:
+          type: array
+          items:
+            type: object
+            required: [user, filename]
+            properties:
+              user: { type: string }
+              filename: { type: string }
+              type: { type: string }
+              backup_method: { type: string }
+              date: { type: string }
+              tech: { type: string }
+              size: { type: integer }
+              size_human: { type: string }
         jobs:
           type: array
           items: { $ref: '#/components/schemas/ActualJob' }
