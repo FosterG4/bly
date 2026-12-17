@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,10 +41,10 @@ type Incident struct {
 var watchServiceRe = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,63}$`)
 
 // startIncidentLoop evaluates service and server reachability every 10 s.
-func startIncidentLoop(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter time.Duration) {
+func startIncidentLoop(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, stuckAfter time.Duration) {
 	go func() {
 		eval := func() {
-			if err := evaluateIncidents(ctx, pool, heartbeatAfter, time.Now().UTC()); err != nil {
+			if err := evaluateIncidents(ctx, pool, heartbeatAfter, stuckAfter, time.Now().UTC()); err != nil {
 				log.Printf("[incidents] %v", err)
 			}
 		}
@@ -64,6 +65,7 @@ func startIncidentLoop(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter t
 type incidentServer struct {
 	id, name, host, status string
 	seen                   *time.Time
+	tasks                  []map[string]any
 }
 
 // serviceCheckInterval throttles per-service checks to the spec's ~30 s
@@ -72,17 +74,21 @@ type incidentServer struct {
 // minute).
 const serviceCheckInterval = 10 * time.Second
 
-func evaluateIncidents(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter time.Duration, now time.Time) error {
-	srows, err := pool.Query(ctx, `SELECT id::text, name, COALESCE(hostname,''), status, last_seen_at FROM servers WHERE status <> 'disabled'`)
+func evaluateIncidents(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, stuckAfter time.Duration, now time.Time) error {
+	srows, err := pool.Query(ctx, `SELECT id::text, name, COALESCE(hostname,''), status, last_seen_at, tasks FROM servers WHERE status <> 'disabled'`)
 	if err != nil {
 		return err
 	}
 	var servers []incidentServer
 	for srows.Next() {
 		var s incidentServer
-		if err := srows.Scan(&s.id, &s.name, &s.host, &s.status, &s.seen); err != nil {
+		var tasksRaw []byte
+		if err := srows.Scan(&s.id, &s.name, &s.host, &s.status, &s.seen, &tasksRaw); err != nil {
 			srows.Close()
 			return err
+		}
+		if len(tasksRaw) > 0 {
+			_ = json.Unmarshal(tasksRaw, &s.tasks)
 		}
 		servers = append(servers, s)
 	}
@@ -178,6 +184,118 @@ func evaluateIncidents(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter t
 		}
 		if err := checkServices(ctx, pool, s.id, ls.at, ls.ms.Services, now); err != nil {
 			return err
+		}
+		if err := checkStuckTasks(ctx, pool, s.id, s.tasks, stuckAfter, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runningTaskProgress extracts in-progress Backuply tasks (actid -> progress %,
+// action). A task is running when it has no end time, an explicit failure/
+// success status is absent, its text is not Completed/Failed/Success/Cancelled
+// and progress < 100.
+func runningTaskProgress(tasks []map[string]any) map[string]struct {
+	progress int
+	action   string
+} {
+	out := map[string]struct {
+		progress int
+		action   string
+	}{}
+	for _, t := range tasks {
+		str := func(k string) string {
+			if v, ok := t[k]; ok && v != nil {
+				return strings.TrimSpace(fmt.Sprint(v))
+			}
+			return ""
+		}
+		actid := str("actid")
+		if actid == "" {
+			continue
+		}
+		if str("ended") != "" {
+			continue
+		}
+		st := str("status")
+		if st == "-1" || st == "1" {
+			continue
+		}
+		txt := strings.ToLower(str("status_txt"))
+		if strings.Contains(txt, "complete") || strings.Contains(txt, "failed") || strings.Contains(txt, "success") || strings.Contains(txt, "cancel") {
+			continue
+		}
+		progStr := strings.TrimSuffix(str("progress"), "%")
+		prog, err := strconv.Atoi(progStr)
+		if err != nil {
+			prog = 0
+		}
+		if prog >= 100 {
+			continue
+		}
+		action := str("action_txt")
+		if action == "" {
+			action = str("action")
+		}
+		out[actid] = struct {
+			progress int
+			action   string
+		}{progress: prog, action: action}
+	}
+	return out
+}
+
+// checkStuckTasks tracks task progress changes and opens a stuck_task incident
+// when progress has not changed for stuckAfter (default 30 minutes).
+func checkStuckTasks(ctx context.Context, pool *pgxpool.Pool, serverID string, tasks []map[string]any, stuckAfter time.Duration, now time.Time) error {
+	running := runningTaskProgress(tasks)
+	type prow struct {
+		progress   int
+		action     string
+		lastChange time.Time
+	}
+	existing := map[string]prow{}
+	rows, err := pool.Query(ctx, `SELECT actid, progress, action, last_change_at FROM task_progress WHERE server_id=$1`, serverID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id, action string
+		var pr prow
+		if err := rows.Scan(&id, &pr.progress, &pr.action, &pr.lastChange); err != nil {
+			rows.Close()
+			return err
+		}
+		pr.action = action
+		existing[id] = pr
+	}
+	rows.Close()
+	for actid, cur := range running {
+		prev, seen := existing[actid]
+		if !seen || prev.progress != cur.progress {
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO task_progress(server_id, actid, progress, action, first_seen_at, last_change_at)
+				VALUES ($1,$2,$3,$4,$5,$5)
+				ON CONFLICT (server_id, actid) DO UPDATE SET progress=EXCLUDED.progress, action=EXCLUDED.action, last_change_at=$5`,
+				serverID, actid, cur.progress, cur.action, now); err != nil {
+				return err
+			}
+			_ = closeIncidentKind(ctx, pool, serverID, "stuck_task", actid, now)
+			continue
+		}
+		if now.Sub(prev.lastChange) >= stuckAfter {
+			reason := fmt.Sprintf("Backuply task %s (%s) stuck at %d%% — no progress change for %s (limit %s)",
+				actid, orNone(cur.action), cur.progress, durationShort(now.Sub(prev.lastChange)), durationShort(stuckAfter))
+			if err := ensureIncident(ctx, pool, serverID, "stuck_task", actid, "error", reason, now); err != nil {
+				return err
+			}
+		}
+	}
+	for actid := range existing {
+		if _, ok := running[actid]; !ok {
+			_ = closeIncidentKind(ctx, pool, serverID, "stuck_task", actid, now)
+			_, _ = pool.Exec(ctx, `DELETE FROM task_progress WHERE server_id=$1 AND actid=$2`, serverID, actid)
 		}
 	}
 	return nil
