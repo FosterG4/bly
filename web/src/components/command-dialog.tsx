@@ -11,7 +11,8 @@ import { Dialog, DialogContent } from './ui/dialog';
 import { Input, Label, Select } from './ui/input';
 import { Notice } from './ui/feedback';
 
-const DESTRUCTIVE = new Set(['update', 'apply_template', 'delete_job', 'restore', 'delete_destination']);
+const DESTRUCTIVE = new Set(['update', 'apply_template', 'delete_job', 'restore', 'restart_service', 'delete_destination']);
+const RESTARTABLE = ['httpd', 'apache2', 'nginx', 'lsws', 'mysqld', 'mariadb', 'postgresql', 'dovecot', 'exim', 'postfix', 'crond', 'cron', 'named', 'pure-ftpd', 'proftpd'];
 
 const COMMAND_LABELS: Record<string, string> = {
   backup_now: 'Backup now',
@@ -30,6 +31,8 @@ const COMMAND_LABELS: Record<string, string> = {
   run_job: 'Run job now',
   settings_update: 'Update settings',
   update: 'Update Backuply (destructive)',
+  save_job: 'Save job (use the Jobs tab New / Edit / Clone form)',
+  restart_service: 'Restart service (destructive, admin allowlist)',
 };
 
 export function CommandDialog({
@@ -65,6 +68,7 @@ export function CommandDialog({
   const [filename, setFilename] = React.useState(defaultFilename ?? '');
   const [jobName, setJobName] = React.useState(defaultJobName ?? '');
   const [destId, setDestId] = React.useState(defaultDestinationId ?? '');
+  const [service, setService] = React.useState('httpd');
   const [templateId, setTemplateId] = React.useState('');
   const [softEmail, setSoftEmail] = React.useState('');
   const [backupPath, setBackupPath] = React.useState('');
@@ -102,6 +106,7 @@ export function CommandDialog({
   const submit = () => {
     setError('');
     if (type === 'add_destination') return setError('Use the Add backup server button on the Inventory tab.');
+    if (type === 'save_job') return setError('Use the Jobs tab → New job / Edit / Clone.');
     const input: CommandInput = { type };
     if (type === 'backup_now' || type === 'restore_check' || type === 'restore' || type === 'download_backup') {
       if (!user.trim()) return setError('User is required');
@@ -116,6 +121,9 @@ export function CommandDialog({
     } else if (type === 'apply_template') {
       if (!templateId) return setError('Template is required');
       input.template_id = templateId;
+    } else if (type === 'restart_service') {
+      if (!RESTARTABLE.includes(service)) return setError('Choose an allowlisted service');
+      input.service = service;
     } else if (type === 'test_destination' || type === 'delete_destination') {
       if (!/^[1-9][0-9]{0,9}$/.test(destId.trim())) return setError('Destination ID must be a positive integer');
       input.destination_id = destId.trim();
@@ -137,6 +145,22 @@ export function CommandDialog({
             {error && <Notice tone="err">{error}</Notice>}
             {type === 'add_destination' && (
               <Notice tone="info">Use the <strong>Add backup server</strong> button on the Inventory tab (Destinations card) — it has the protocol, host, port, credentials and path fields.</Notice>
+            )}
+            {type === 'save_job' && (
+              <Notice tone="info">Use the <strong>Jobs</strong> tab → <strong>New job</strong> / <strong>Edit</strong> / <strong>Clone</strong> — the job form carries the full validated job spec.</Notice>
+            )}
+            {type === 'restart_service' && (
+              <div>
+                <Label htmlFor="cmd-svc">Service</Label>
+                <Select id="cmd-svc" value={service} onChange={(e) => setService(e.target.value)}>
+                  {RESTARTABLE.map((svc) => (
+                    <option key={svc} value={svc}>{svc}</option>
+                  ))}
+                </Select>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Admin-only allowlist. Restart is queued as awaiting confirm, run with <code>systemctl restart &lt;service&gt;</code> and audited.
+                </p>
+              </div>
             )}
             <div>
               <Label htmlFor="cmd-type">Command</Label>

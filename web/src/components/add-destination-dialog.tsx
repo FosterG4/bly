@@ -29,6 +29,14 @@ export function AddDestinationDialog({
   const [port, setPort] = React.useState('21');
   const [username, setUsername] = React.useState('');
   const [password, setPassword] = React.useState('');
+  const [authMode, setAuthMode] = React.useState<'password' | 'key'>('password');
+  const [sshKey, setSshKey] = React.useState('');
+  const [sshKeyPass, setSshKeyPass] = React.useState('');
+  const [awsEndpoint, setAwsEndpoint] = React.useState('');
+  const [awsRegion, setAwsRegion] = React.useState('');
+  const [awsBucket, setAwsBucket] = React.useState('');
+  const [awsKey, setAwsKey] = React.useState('');
+  const [awsSecret, setAwsSecret] = React.useState('');
   const [path, setPath] = React.useState('/backup');
   const [limit, setLimit] = React.useState('95');
   const [error, setError] = React.useState('');
@@ -41,6 +49,14 @@ export function AddDestinationDialog({
       setPort('21');
       setUsername('');
       setPassword('');
+      setAuthMode('password');
+      setSshKey('');
+      setSshKeyPass('');
+      setAwsEndpoint('');
+      setAwsRegion('');
+      setAwsBucket('');
+      setAwsKey('');
+      setAwsSecret('');
       setPath('/backup');
       setLimit('95');
       setError('');
@@ -51,16 +67,29 @@ export function AddDestinationDialog({
     mutationFn: () =>
       api.createCommand(serverId, {
         type: 'add_destination',
-        destination: {
-          name: name.trim(),
-          type,
-          hostname: hostname.trim(),
-          port: port.trim(),
-          username: username.trim(),
-          password,
-          backup_location: path.trim(),
-          disk_limit_percent: limit.trim(),
-        },
+        destination:
+          type === 'softaws'
+            ? {
+                name: name.trim(),
+                type,
+                backup_location: path.trim(),
+                disk_limit_percent: limit.trim(),
+                aws_endpoint: awsEndpoint.trim(),
+                aws_region: awsRegion.trim(),
+                aws_bucketname: awsBucket.trim(),
+                aws_accessKey: awsKey.trim(),
+                aws_secretKey: awsSecret,
+              }
+            : {
+                name: name.trim(),
+                type,
+                hostname: hostname.trim(),
+                port: port.trim(),
+                username: username.trim(),
+                ...(authMode === 'key' ? { ssh_key: sshKey, ssh_key_pass: sshKeyPass } : { password }),
+                backup_location: path.trim(),
+                disk_limit_percent: limit.trim(),
+              },
       }),
     onSuccess: () => {
       toast.success(`Adding backup server "${name.trim()}" — the agent will test the connection in Backuply and report back on the Commands tab.`);
@@ -73,10 +102,17 @@ export function AddDestinationDialog({
   const submit = () => {
     setError('');
     if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}$/.test(name.trim())) return setError('Name is required (letters, digits, spaces, . _ -)');
-    if (!hostname.trim()) return setError('Hostname is required');
-    if (!/^\d+$/.test(port.trim()) || Number(port) < 1 || Number(port) > 65535) return setError('Port must be 1-65535');
-    if (!username.trim()) return setError('Username is required');
-    if (!password) return setError('Password is required');
+    if (type === 'softaws') {
+      if (!awsRegion.trim() || !awsBucket.trim() || !awsKey.trim() || !awsSecret) return setError('Region, bucket, access key and secret key are required for S3');
+    } else {
+      if (!hostname.trim()) return setError('Hostname is required');
+      if (!/^\d+$/.test(port.trim()) || Number(port) < 1 || Number(port) > 65535) return setError('Port must be 1-65535');
+      if (!username.trim()) return setError('Username is required');
+      if (authMode === 'key') {
+        if (!sshKey.trim()) return setError('Private key is required');
+        if (type === 'ftp' && !password) return setError('FTP requires a password');
+      } else if (!password) return setError('Password is required');
+    }
     if (!path.trim().startsWith('/')) return setError('Path must be absolute (start with /)');
     const n = Number(limit);
     if (!/^\d+$/.test(limit.trim()) || n < 1 || n > 100) return setError('Disk limit must be 1-100');
@@ -107,27 +143,87 @@ export function AddDestinationDialog({
                 <option value="ftp">FTP</option>
                 <option value="sftp">SFTP</option>
                 <option value="ssh">SSH (SFTP)</option>
+                <option value="softaws">Amazon S3 / S3 compatible</option>
               </Select>
             </div>
-            <div>
-              <Label htmlFor="dest-port">Port</Label>
-              <Input id="dest-port" value={port} onChange={(e) => setPort(e.target.value)} />
-            </div>
           </div>
-          <div>
-            <Label htmlFor="dest-host">Hostname</Label>
-            <Input id="dest-host" value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="backup.example.com" />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="dest-user">Username</Label>
-              <Input id="dest-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+          {type === 'softaws' ? (
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="dest-region">AWS region</Label>
+                  <Input id="dest-region" value={awsRegion} onChange={(e) => setAwsRegion(e.target.value)} placeholder="us-east-1" />
+                </div>
+                <div>
+                  <Label htmlFor="dest-bucket">Bucket name</Label>
+                  <Input id="dest-bucket" value={awsBucket} onChange={(e) => setAwsBucket(e.target.value)} />
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="dest-endpoint">Custom endpoint (optional)</Label>
+                <Input id="dest-endpoint" value={awsEndpoint} onChange={(e) => setAwsEndpoint(e.target.value)} placeholder="https://s3.example.com" />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="dest-akey">Access key</Label>
+                  <Input id="dest-akey" value={awsKey} onChange={(e) => setAwsKey(e.target.value)} autoComplete="off" />
+                </div>
+                <div>
+                  <Label htmlFor="dest-asecret">Secret key</Label>
+                  <Input id="dest-asecret" type="password" value={awsSecret} onChange={(e) => setAwsSecret(e.target.value)} autoComplete="new-password" />
+                </div>
+              </div>
             </div>
-            <div>
-              <Label htmlFor="dest-pass">Password</Label>
-              <Input id="dest-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="dest-host">Hostname</Label>
+                  <Input id="dest-host" value={hostname} onChange={(e) => setHostname(e.target.value)} placeholder="backup.example.com" />
+                </div>
+                <div>
+                  <Label htmlFor="dest-port">Port</Label>
+                  <Input id="dest-port" value={port} onChange={(e) => setPort(e.target.value)} />
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="dest-user">Username</Label>
+                <Input id="dest-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
+              </div>
+              {type !== 'ftp' && (
+                <div>
+                  <Label htmlFor="dest-auth">Authentication</Label>
+                  <Select id="dest-auth" value={authMode} onChange={(e) => setAuthMode(e.target.value as 'password' | 'key')}>
+                    <option value="password">Password</option>
+                    <option value="key">SSH private key</option>
+                  </Select>
+                </div>
+              )}
+              {authMode === 'key' && type !== 'ftp' ? (
+                <div className="space-y-3">
+                  <div>
+                    <Label htmlFor="dest-key">Private key (PEM/OpenSSH, write-only)</Label>
+                    <textarea
+                      id="dest-key"
+                      className="min-h-[84px] w-full rounded-md border border-border bg-background p-2 font-mono text-xs"
+                      value={sshKey}
+                      onChange={(e) => setSshKey(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="dest-keypass">Key passphrase (optional)</Label>
+                    <Input id="dest-keypass" type="password" value={sshKeyPass} onChange={(e) => setSshKeyPass(e.target.value)} autoComplete="new-password" />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <Label htmlFor="dest-pass">Password</Label>
+                  <Input id="dest-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+                </div>
+              )}
+            </>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <Label htmlFor="dest-path">Backup location (path on server)</Label>

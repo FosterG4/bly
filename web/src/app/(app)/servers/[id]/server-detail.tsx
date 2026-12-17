@@ -1472,6 +1472,62 @@ export function ServerDetail({ id }: { id: string }) {
               )}
             </CardContent>
           </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Agent report (everything the agent sends)</CardTitle>
+              <CardDescription>
+                Raw Backuply status, inventory, warnings and errors exactly as reported by the agent (1:1 with the agent payload).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-2 text-xs sm:grid-cols-2">
+                <div><span className="text-muted-foreground">Agent:</span> <span className="font-mono">{s.agent_version || '—'}</span></div>
+                <div><span className="text-muted-foreground">Adapter:</span> <span className="font-mono">{s.adapter_version || '—'} ({s.adapter_mode || '—'})</span></div>
+                <div><span className="text-muted-foreground">Backuply:</span> <span className="font-mono">{s.backuply_version || '—'}</span></div>
+                <div><span className="text-muted-foreground">Panel:</span> <span className="font-mono">{s.panel || '—'} {s.panel_version || ''}</span></div>
+                <div><span className="text-muted-foreground">Install:</span> <span className="font-mono">{s.install_status || '—'}</span></div>
+                <div><span className="text-muted-foreground">Last seen:</span> <span className="font-mono">{s.last_seen_at ? fmtDate(s.last_seen_at) : '—'}</span></div>
+              </div>
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Capabilities</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {s.capabilities.length === 0 ? <span className="text-xs text-muted-foreground">—</span> : s.capabilities.map((c) => <Badge key={c} tone="muted">{c}</Badge>)}
+                </div>
+              </div>
+              {s.warnings.length > 0 && (
+                <div>
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Warnings ({s.warnings.length})</p>
+                  <ul className="list-disc space-y-1 pl-5 text-xs">
+                    {s.warnings.map((w, i) => <li key={i} className="break-words">{w}</li>)}
+                  </ul>
+                </div>
+              )}
+              {s.errors.length > 0 && (
+                <div>
+                  <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Errors ({s.errors.length})</p>
+                  <ul className="list-disc space-y-1 pl-5 text-xs">
+                    {s.errors.map((e, i) => (
+                      <li key={i} className="break-words">
+                        {e.at ? `${fmtDate(e.at)} — ` : ''}{e.source ? `[${e.source}] ` : ''}{e.line}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Backup status (raw, act=backup)</p>
+                <Pre text={s.backup_status_raw || '(no data)'} />
+              </div>
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Inventory (agent)</p>
+                <Pre text={Object.keys(s.inventory ?? {}).length ? JSON.stringify(s.inventory, null, 2) : '(no data)'} />
+              </div>
+              <div>
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Task database (raw)</p>
+                <Pre text={s.task_db_raw || '(no data)'} />
+              </div>
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -1642,6 +1698,19 @@ export function ServerDetail({ id }: { id: string }) {
                         </tr>
                       );
                     })}
+                    {Object.entries(s.settings ?? {})
+                      .filter(([key]) => !SETTING_ROWS.some(([k]) => k === key))
+                      .map(([key, v]) => (
+                        <tr key={key} className="border-b border-border last:border-0">
+                          <td className="px-3 py-2">
+                            <span className="font-medium">Reported by agent</span>
+                            <span className="ml-2 font-mono text-[11px] text-muted-foreground">{key}</span>
+                          </td>
+                          <td className="px-3 py-2 break-words">
+                            {v === null || v === undefined || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                          </td>
+                        </tr>
+                      ))}
                   </tbody>
                 </table>
               </div>
