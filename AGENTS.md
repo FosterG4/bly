@@ -22,6 +22,7 @@ Browser -> web/ (Next.js) -> hub (Go, /api/v1, PostgreSQL) <- agent (Go, root) -
 | `BACKUPLY_MASTER_SPEC.md` | Goal 1: Backuply control |
 | `SERVER_MONITORING_SPEC.md` | Goal 2: specs, metrics, history |
 | `SERVICE_HEALTH_SPEC.md` | Goal 3: failures, services, incidents |
+| `SECURITY.md` | Security instructions; read before changing hub, agent, dashboard, installer or protocol |
 | `DESC.md` | How the current build behaves |
 | `README.md` | Install and configuration |
 | `REVIEW.md` | Open work |
@@ -186,3 +187,4 @@ GBACKUP_INSTALL_BASE=https://dashboard.gdev.site
 - SSH fallback: `ssh -N -L 3000:127.0.0.1:3000 root@172.104.173.44`
 - Agents connect directly to the hub on `:8443`; no tunnel is needed.
 - Local alternative: `docker compose up -d --build` from a clean clone (see README).
+- Run any test in vps

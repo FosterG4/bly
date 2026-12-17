@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,6 +127,30 @@ func (h *Hub) handleInstallAgent(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
+// GET /install/agent.sha256 — SHA-256 of the served agent binary; install.sh
+// verifies the download before installing it.
+func (h *Hub) handleInstallAgentChecksum(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimSpace(h.agentBinaryPath)
+	if path == "" {
+		http.Error(w, "agent binary not configured on this hub", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		http.Error(w, "agent binary not available", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	sum := sha256.New()
+	if _, err := io.Copy(sum, f); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, hex.EncodeToString(sum.Sum(nil))+"  gbackup-agent\n")
+}
+
 // POST /agent/v1/enroll — exchange a one-time install token for a client
 // certificate (mTLS). The token is consumed on success; the new certificate
 // supersedes any previous serial for the server.
@@ -201,6 +227,8 @@ func (h *Hub) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[hub] agent enrolled server %s (%s)", serverID, name)
+	h.svcAudit(ctx, nil, "agent_enroll", "server", serverID, map[string]any{"name": name, "via": "install_token"})
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"server_id":        serverID,
 		"server_name":      name,

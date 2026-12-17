@@ -6,6 +6,7 @@ set -u
 : "${DATABASE_URL:?set DATABASE_URL to an empty database}"
 HUB=$(realpath "$1"); AGENT=$(realpath "$2"); W=$(mktemp -d); cd "$W"; fail=0
 export GBACKUP_ADMIN_PASSWORD=e2e-password-123456 GBACKUP_HUB_ADDR=127.0.0.1:8443 GBACKUP_HUB_PUBLIC_URL=https://127.0.0.1:8443 GBACKUP_HUB_SANS=hub.example.test,203.0.113.5
+export GBACKUP_AGENT_BINARY="$AGENT"
 export GBACKUP_KEK=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 export GBACKUP_DASHBOARD_ORIGIN=https://dash.example.test
 H=https://127.0.0.1:8443
@@ -145,6 +146,54 @@ api -o /dev/null -w '%{http_code}' -X DELETE $H/api/v1/commands/$ADM_CM >/dev/nu
 is "operator audit has real actor" "$(q "select count(*) from audit_log where actor='o' and action='command_create'")" 2
 is "audit records failed login" "$(q "select count(*) from audit_log where action='login_failed'")" 2
 is "operation command_create refused for viewer not audited as create" "$(q "select count(*) from audit_log where actor='v' and action='command_create'")" 0
+
+# ---- one-command onboarding: installer, install tokens, enroll ----
+is "install.sh public 200" "$(code $H/install.sh)" 200
+is "install.sh embeds hub url and ca" "$(curl -sk $H/install.sh | grep -c 'HUB_URL=\"https://127.0.0.1:8443\"')" 1
+is "install.sh has hub_curl fallback" "$(curl -sk $H/install.sh | grep -c 'hub_curl()')" 1
+is "install/agent serves binary" "$(curl -sk -o $W/dl.agent -w '%{http_code}' $H/install/agent)" 200
+is "install/agent sha256 matches binary" "$(cs=$(sha256sum $W/dl.agent | cut -d' ' -f1); es=$(curl -sk $H/install/agent.sha256 | cut -d' ' -f1); [ -n "$es" ] && [ "$cs" = "$es" ] && echo match)" match
+is "install/agent.sha256 is no-store" "$(curl -sk -D - -o /dev/null $H/install/agent.sha256 | grep -ci 'cache-control: no-store')" 1
+is "add server without client defaults to Default" "$(api $J -d '{"name":"addsrv","hostname":"addsrv.test","panel":"cpanel","tags":["Prod","prod"," eu "],"notes":"n"}' $H/api/v1/servers | jget 'd["server"]["client_name"]+"/"+",".join(d["server"]["tags"])+"/"+d["server"]["panel_hint"]')" "Default/prod,eu/cpanel"
+is "add server with bad panel 400" "$(api -o /dev/null -w '%{http_code}' $J -d '{"name":"badpanel","panel":"nonsense"}' $H/api/v1/servers)" 400
+addsrv=$(api $H/api/v1/servers | jget '[s["id"] for s in d["servers"] if s["name"]=="addsrv"][0]')
+is "anonymous install-token 401" "$(code -X POST $J -d '{}' $H/api/v1/servers/$addsrv/install-token)" 401
+is "viewer cannot create install-token 403" "$(curl -sk -b "$W/vjar" -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/servers/$addsrv/install-token)" 403
+is "operator cannot create install-token 403" "$(curl -sk -b "$W/ojar" -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/servers/$addsrv/install-token)" 403
+is "admin install-token bad id 404" "$(api -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/servers/nope/install-token)" 404
+ADD=$(api $J -d '{"name":"tok1"}' $H/api/v1/servers)
+T1S=$(echo "$ADD" | jget 'd["server"]["id"]')
+is "create server returns install command" "$(echo "$ADD" | jget 'd["install"]["command"].startswith("curl -fsSL https://") and "--token=" in d["install"]["command"] and d["install"]["local_uninstall_command"]=="sudo gbackup-agent-uninstall"')" True
+TOK1=$(echo "$ADD" | jget 'd["install"]["token"]')
+TOK2=$(api -X POST $J -d '{}' $H/api/v1/servers/$T1S/install-token | jget 'd["install"]["token"]')
+is "install token plaintext never stored" "$(q "select count(*) from install_tokens where token_hash in ('$TOK1','$TOK2')")" 0
+is "install token stored hashed" "$(q "select count(*) from install_tokens where token_hash=encode(sha256(convert_to('$TOK2','UTF8')),'hex')")" 1
+is "reissue revoked previous install token 401" "$(code -H "X-Agent-Token: $TOK1" -X POST $J -d '{}' $H/agent/v1/enroll)" 401
+is "enroll unknown token 401" "$(code -H 'X-Agent-Token: nope' -X POST $J -d '{}' $H/agent/v1/enroll)" 401
+is "enroll missing token 401" "$(code -X POST $J -d '{}' $H/agent/v1/enroll)" 401
+ENR=$(curl -sk -D "$W/enr.h" -H "X-Agent-Token: $TOK2" -X POST $J -d '{}' $H/agent/v1/enroll)
+is "enroll returns server id" "$(echo "$ENR" | jget 'd["server_id"]')" "$T1S"
+is "enroll returns cert, key and hub key" "$(echo "$ENR" | jget 'd["agent_cert_pem"].startswith("-----BEGIN CERTIFICATE") and bool(d["agent_key_pem"]) and bool(d["hub_public_key"])')" True
+is "enroll response no-store" "$(grep -ci 'cache-control: no-store' $W/enr.h)" 1
+is "enroll token single use 409" "$(code -H "X-Agent-Token: $TOK2" -X POST $J -d '{}' $H/agent/v1/enroll)" 409
+is "enroll audited" "$(q "select count(*) from audit_log where action='agent_enroll' and entity_id='$T1S' and actor='system'")" 1
+is "enroll audit contains no token" "$(q "select count(*) from audit_log where detail::text like '%$TOK2%'")" 0
+is "install report with used token ok" "$(code -H "X-Agent-Token: $TOK2" $J -d '{"status":"failed","step":"download","message":"boom"}' $H/agent/v1/install-report)" 200
+is "install report stored on waiting server" "$(api $H/api/v1/servers/$T1S | jget 'd["server"]["install_status"]+":"+d["server"]["install_message"]')" "failed:download: boom"
+is "install report unknown token 401" "$(code -H 'X-Agent-Token: nope' $J -d '{"status":"failed"}' $H/agent/v1/install-report)" 401
+TOK3=$(api -X POST $J -d '{}' $H/api/v1/servers/$T1S/install-token | jget 'd["install"]["token"]')
+q "update install_tokens set expires_at = now() - interval '1 minute' where token_hash=encode(sha256(convert_to('$TOK3','UTF8')),'hex')" >/dev/null
+is "enroll expired token 410" "$(code -H "X-Agent-Token: $TOK3" -X POST $J -d '{}' $H/agent/v1/enroll)" 410
+python3 - "$ENR" "$W/enr" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1])
+for ext, key in ((".crt", "agent_cert_pem"), (".key", "agent_key_pem")):
+    open(sys.argv[2] + ext, "w").write(d[key])
+PY
+is "enrolled certificate syncs" "$(sync "$W/enr")" 200
+is "install.sh uninstall path exists" "$(curl -sk $H/install.sh | grep -c -- '--uninstall) MODE="uninstall"')" 1
+is "installer writes local uninstall helper" "$(curl -sk $H/install.sh | grep -c '/usr/local/bin/gbackup-agent-uninstall')" 1
+q "delete from servers where name in ('addsrv','tok1')" >/dev/null
 
 # ---- commands: confirmation flow, expiry, agent execution ----
 q "delete from commands" >/dev/null

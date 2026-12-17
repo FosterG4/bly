@@ -48,12 +48,10 @@ func validateTemplateSpec(spec map[string]any) error {
 	return nil
 }
 
-
 func mustServers(ctx context.Context, h *Hub) []Server {
 	s, _ := h.store.ListServers(ctx, "")
 	return s
 }
-
 
 // handleMetrics exposes Prometheus text metrics.
 func (h *Hub) handleMetrics(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,6 +21,8 @@ func TestRenderInstallScript(t *testing.T) {
 		"--token=*)",
 		"--uninstall",
 		"/install/agent",
+		"/install/agent.sha256",
+		"checksum mismatch",
 		"systemctl enable gbackup-agent",
 		"GBackup agent installed and running",
 		"/usr/local/bin/gbackup-agent-uninstall",
@@ -46,5 +54,35 @@ func TestNormalizeServerTags(t *testing.T) {
 	got := normalizeServerTags([]string{" Prod ", "prod", "", "EU\n", "eu"})
 	if len(got) != 2 || got[0] != "prod" || got[1] != "eu" {
 		t.Fatalf("tags = %v", got)
+	}
+}
+
+func TestInstallAgentChecksumHandler(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "agent")
+	payload := []byte("fake-agent-binary")
+	if err := os.WriteFile(p, payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := &Hub{agentBinaryPath: p}
+	rec := httptest.NewRecorder()
+	h.handleInstallAgentChecksum(rec, httptest.NewRequest(http.MethodGet, "/install/agent.sha256", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	sum := sha256.Sum256(payload)
+	want := hex.EncodeToString(sum[:]) + "  gbackup-agent\n"
+	if got := rec.Body.String(); got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q", cc)
+	}
+
+	// Unconfigured hub -> 404 (never a fake checksum).
+	rec2 := httptest.NewRecorder()
+	(&Hub{}).handleInstallAgentChecksum(rec2, httptest.NewRequest(http.MethodGet, "/install/agent.sha256", nil))
+	if rec2.Code != http.StatusNotFound {
+		t.Fatalf("unconfigured status = %d", rec2.Code)
 	}
 }

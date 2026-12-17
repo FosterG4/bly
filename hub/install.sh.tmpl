@@ -114,6 +114,7 @@ case "$(uname -m)" in
 esac
 command -v curl >/dev/null 2>&1 || fail "curl is required" "install curl (e.g. dnf install -y curl) and re-run"
 command -v python3 >/dev/null 2>&1 || fail "python3 is required" "install python3 and re-run"
+command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required" "install coreutils and re-run"
 command -v systemctl >/dev/null 2>&1 || fail "systemd is required" "this installer sets up a systemd service"
 [ -n "$TOKEN" ] || fail "missing --token" "copy the install command from the dashboard (Add server)"
 case "$HUB_URL" in
@@ -146,6 +147,13 @@ say "Downloading the GBackup agent from $BASE_URL"
 TMP_BIN="$(mktemp /tmp/gbackup-agent.XXXXXX)"
 hub_curl -o "$TMP_BIN" "$BASE_URL/install/agent" \
   || fail "could not download the agent binary" "check that $BASE_URL is reachable from this server (curl -I $BASE_URL/install/agent)"
+hub_curl -o "$TMP_BIN.sha256" "$BASE_URL/install/agent.sha256" \
+  || fail "could not download the agent checksum" "check that $BASE_URL is reachable from this server (curl -I $BASE_URL/install/agent.sha256)"
+EXPECTED_SHA="$(awk '{print $1}' "$TMP_BIN.sha256" 2>/dev/null || true)"
+ACTUAL_SHA="$(sha256sum "$TMP_BIN" | awk '{print $1}')"
+[ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" = "$ACTUAL_SHA" ] \
+  || fail "agent binary checksum mismatch" "the download was incomplete or tampered with; try again"
+rm -f "$TMP_BIN.sha256"
 chmod 755 "$TMP_BIN"
 install -d -m 700 "$CONFIG_DIR"
 install -m 755 "$TMP_BIN" "$BIN_PATH.new" && mv -f "$BIN_PATH.new" "$BIN_PATH"

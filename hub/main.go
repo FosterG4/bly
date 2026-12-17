@@ -195,6 +195,7 @@ func (h *Hub) routes(mux *http.ServeMux) {
 	// one-time token gates enrollment, not the download).
 	mux.HandleFunc("GET /install.sh", h.handleInstallScript)
 	mux.HandleFunc("GET /install/agent", h.handleInstallAgent)
+	mux.HandleFunc("GET /install/agent.sha256", h.handleInstallAgentChecksum)
 
 	// Health and metrics (Basic auth for /metrics is enforced in adminAuth).
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

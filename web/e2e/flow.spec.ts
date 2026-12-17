@@ -61,16 +61,69 @@ test.describe('full dashboard flow', () => {
     await gDialog.getByRole('button', { name: /create|save|add/i }).click();
     await expect(page.getByText(GROUP).first()).toBeVisible();
 
-    // Server
+    // Server: the Add server dialog no longer asks for client/group (version 1
+    // is just Add Server). These legacy template/group tests need the fixture
+    // inside the new client+group, so create it through the API and verify the
+    // UI lists it.
+    const ids = await page.evaluate(
+      async ([clientName, groupName, srvName]: string[]) => {
+        const cj = (await (await fetch('/api/v1/clients')).json()) as { clients: { id: string; name: string }[] };
+        const client = cj.clients.find((c) => c.name === clientName);
+        if (!client) throw new Error('client not found: ' + clientName);
+        const gj = (await (await fetch(`/api/v1/groups?client_id=${client.id}`)).json()) as { groups: { id: string; name: string }[] };
+        const group = gj.groups.find((g) => g.name === groupName);
+        if (!group) throw new Error('group not found: ' + groupName);
+        const res = await fetch('/api/v1/servers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: srvName, hostname: `${srvName}.example.test`, client_id: client.id, group_id: group.id }),
+        });
+        if (!res.ok) throw new Error('create server failed: ' + res.status + ' ' + (await res.text()));
+        return { client_id: client.id, group_id: group.id };
+      },
+      [CLIENT, GROUP, SERVER],
+    );
+    expect(ids.group_id).toBeTruthy();
     await page.goto('/servers');
-    await page.getByRole('button', { name: /add server|new server|register server/i }).first().click();
-    const sDialog = page.getByRole('dialog');
-    await sDialog.getByLabel(/client/i).selectOption({ label: CLIENT });
-    await sDialog.getByLabel(/group/i).selectOption({ label: GROUP });
-    await sDialog.getByLabel(/^server name|^name/i).fill(SERVER);
-    await sDialog.getByLabel(/hostname/i).fill(`${SERVER}.example.test`);
-    await sDialog.getByRole('button', { name: /register|create|save/i }).click();
     await expect(page.getByRole('link', { name: SERVER })).toBeVisible();
+  });
+
+  test('add server dialog shows a one-time install and uninstall command', async ({ page }) => {
+    await login(page);
+    await page.goto('/servers');
+    await page.getByRole('button', { name: /add server/i }).first().click();
+    const d = page.getByRole('dialog');
+    await d.getByLabel(/^name/i).fill(`${SERVER}-dlg`);
+    await d.getByLabel(/hostname/i).fill('dlg.example.test');
+    await d.getByLabel(/control panel/i).selectOption('cpanel');
+    await d.getByLabel(/tags/i).fill('e2e, test');
+    await d.getByLabel(/notes/i).fill('created by playwright');
+    await d.getByRole('button', { name: /^save$/i }).click();
+    await expect(d.getByText('Install the agent')).toBeVisible();
+    const pres = d.locator('pre');
+    await expect(pres.first()).toContainText('curl -fsSL http');
+    const texts = await pres.allInnerTexts();
+    expect(texts.some((t) => t.includes('--token='))).toBeTruthy();
+    expect(texts.some((t) => t.trim() === 'sudo gbackup-agent-uninstall')).toBeTruthy();
+    expect(texts.some((t) => t.includes('--uninstall'))).toBeTruthy();
+    await d.getByRole('button', { name: 'Done' }).click();
+
+    // The server row and fields read back from the hub, then clean it up.
+    const created = await page.evaluate(async (n: string) => {
+      const lj = (await (await fetch('/api/v1/servers')).json()) as {
+        servers: { id: string; name: string; tags: string[]; client_name: string; panel_hint: string; last_seen_at: string | null; install_status: string }[];
+      };
+      const s = lj.servers.find((x) => x.name === n);
+      if (!s) return null;
+      const out = { id: s.id, tags: s.tags, client_name: s.client_name, panel_hint: s.panel_hint, last_seen_at: s.last_seen_at, install_status: s.install_status };
+      await fetch(`/api/v1/servers/${s.id}`, { method: 'DELETE' });
+      return out;
+    }, `${SERVER}-dlg`);
+    expect(created).not.toBeNull();
+    expect(created!.tags).toEqual(['e2e', 'test']);
+    expect(created!.client_name).toBe('Default');
+    expect(created!.panel_hint).toBe('cpanel');
+    expect(created!.last_seen_at).toBeNull();
   });
 
   test('issue bundle and run fake agent', async ({ page }) => {
