@@ -70,6 +70,15 @@ func TestMonitorAlertsCPUSustained(t *testing.T) {
 		t.Fatalf("warm alerts = %+v", al)
 	}
 
+	// Query a few seconds after the latest sample (normal API timing) with a
+	// 20 s duration: three samples over 20 s must still alert.
+	rules20 := defaultMonitorRules()
+	rules20.CPUFor = 20
+	hot20 := pts(now.Add(-3*time.Second), 3, 10*time.Second, func(_ int, p *monitorPoint) { p.cpu = fp(99) })
+	if al := monitorAlertsFromPoints("s1", "srv", rules20, hot20, now); len(al) != 1 || al[0].Kind != "monitor_cpu" {
+		t.Fatalf("20s window between samples must alert: %+v", al)
+	}
+
 	// Only 30s of history -> duration not reached, no alert.
 	short := pts(now, 4, 10*time.Second, func(_ int, p *monitorPoint) { p.cpu = fp(99) })
 	if al := monitorAlertsFromPoints("s1", "srv", rules, short, now); len(al) != 0 {

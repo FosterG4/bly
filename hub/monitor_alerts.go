@@ -178,7 +178,10 @@ func monitorAlertsFromPoints(serverID, serverName string, rules MonitorRules, po
 	// sustained reports a breach only when every sample in the window breaks
 	// the threshold and the samples cover at least 80% of the required span.
 	sustained := func(forSec int, get func(monitorPoint) *float64, breach func(float64) bool) (bool, time.Time, float64) {
-		win := now.Add(-time.Duration(forSec) * time.Second)
+		// Anchor the window on the latest sample, not wall-clock now: queries
+		// arrive between samples and a now-anchored window would drop the
+		// oldest sample and never cover short durations.
+		win := latest.at.Add(-time.Duration(forSec) * time.Second)
 		var vals []struct {
 			at time.Time
 			v  float64
