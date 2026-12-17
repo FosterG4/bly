@@ -21,3 +21,6 @@ web/test-results/
 web/playwright-report/
 web/certs/
 web/tsconfig.tsbuildinfo
+
+# local test drivers
+*.tmp.mjs
