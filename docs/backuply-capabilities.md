@@ -172,3 +172,18 @@ Details from per-command `-h` (verified flags):
 - Safety: bridge runs only inside the agent (root), fixed argv, token in memory only, TLS verified against `/var/cpanel/ssl/cpanel/cpanel.pem`, never returned to the hub.
 
 - **Add destination (verified 2026-12-18)**: panel bridge `GET act=add_backup_server` → parse form `addbackupserver` → `POST act=add_backup_server&api=json` with `add_backup_server` fields (`name,type,hostname,port,username,password,backup_location,disk_limit_percent,...`). Live: added a temporary FTP destination (pyftpdlib on 127.0.0.1:2121) via dashboard Add backup server dialog → command `add_destination` succeeded, `Backup Server has been added successfully`; destination appeared after sync; deleted via dashboard `delete_destination` (confirm) → `Backup Server removed succesfully`; baseline destinations Local + GDRIVE GAANG intact. Note: panel `conn_check=1` for that FTP destination returned `0` even though the add check succeeded — `test_destination` works for GDRIVE GAANG (`1`, "connection succeeded") but FTP/SFTP test via `conn_check` needs more investigation (maybe stored-auth/password handling differs); reported honestly rather than faked.
+
+
+## Goal 1 section 9 verification checklist (live on WHM test host + dashboard, 2026-12-17/18)
+| Spec item | Dashboard surface | Evidence |
+|---|---|---|
+| Add server + one install command | Servers → Add server / install command + `/install.sh` | Onboarding E2E earlier; agent enrolled, hash verified |
+| See all data | Overview + Monitoring + Jobs + Inventory + Tasks + Logs + Backups + Services tabs | Users/accounts, destinations, restore points, jobs, tasks with errors, logs, settings read, metrics |
+| Add a backup server | Inventory → Destinations → Add backup server dialog (`add_destination`, panel add form bridge) | Live Playwright: added temp FTP destination → `add_destination succeeded`; destination appeared after sync; deleted after |
+| Test a backup server | Destinations → Test (`test_destination`, `conn_check=1`) | Live Playwright on GDRIVE GAANG (id 1): `succeeded`, output `connection succeeded`. FTP temp case: Backuply `conn_check` returned `0` despite successful add — known panel quirk (reported) |
+| Create a job | Jobs → New job / Edit / Clone (`save_job`, `sanitizeJobSpec`) | Live: created/edited/deleted `GB UI Test`, cron verified in WHM |
+| Start a backup | Jobs → Run now (`run_job`, cron replay) | Live Playwright: archive `/backup/betatestgdev_backup_full_auto_2026-12-18_02-47-23.tar.gz` (132,836 B) |
+| Read task errors | Tasks tab (`tasks` report) + Logs tab | Live: 41 tasks parsed with status/status_txt/logs; Logs tab search/tail verified |
+| Restore an account | Backups → Restore (`restore` command, confirm) | Earlier restore command verified (`3fbd59ca…`) |
+| Download a backup | Backups → Download (`download_backup` → hub spool → `/api/v1/downloads/{id}`) | Live Playwright: browser downloaded same archive, 132,836 B, gzip magic 1f8b |
+| Change a setting | Settings / Command dialog → Update settings (`settings_update` via panel bridge) or Settings tab | Live: command `succeeded`, output `settings updated`; `backuply --api act=settings` persists admin@hub.gdev.site |
