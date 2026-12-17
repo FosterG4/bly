@@ -105,6 +105,26 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		res.Status = "succeeded"
 		return res
 
+	case proto.CmdSaveJob:
+		spec, _ := args["spec"].(map[string]any)
+		if spec == nil {
+			res.Error = "spec is required"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		if _, ok := spec["job_name"]; !ok && args["job_name"] != nil {
+			spec["job_name"] = args["job_name"]
+		}
+		output, err = e.adapter.ApplyJob(ctx, spec)
+		res.Output = truncate(output, 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if err != nil {
+			res.Error = err.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
 	case proto.CmdApplyTemplate:
 		spec, _ := args["spec"].(map[string]any)
 		if spec == nil {

@@ -550,6 +550,7 @@ components:
         job_name: { type: string }
         template_id: { type: string }
         soft_email: { type: string }
+        spec: { type: object, additionalProperties: true, description: "Job spec for save_job (job_name, backup_method, backup_type, backup_server, backup_path, schedule, cron, minute, hour, day, month, weekday, users, exclude_paths, max_retries, rotation_limit, enabled, account_filter)" }
         backup_data_path: { type: string }
         filename: { type: string }
     Run:

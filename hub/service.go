@@ -737,13 +737,14 @@ func mustAssignments(ctx context.Context, h *Hub) []Assignment {
 // ---------- commands ----------
 
 type CommandInput struct {
-	Type           string `json:"type"`
-	User           string `json:"user,omitempty"`
-	JobName        string `json:"job_name,omitempty"`
-	TemplateID     string `json:"template_id,omitempty"`
-	SoftEmail      string `json:"soft_email,omitempty"`
-	BackupDataPath string `json:"backup_data_path,omitempty"`
-	Filename       string `json:"filename,omitempty"`
+	Type           string         `json:"type"`
+	User           string         `json:"user,omitempty"`
+	JobName        string         `json:"job_name,omitempty"`
+	TemplateID     string         `json:"template_id,omitempty"`
+	SoftEmail      string         `json:"soft_email,omitempty"`
+	BackupDataPath string         `json:"backup_data_path,omitempty"`
+	Filename       string         `json:"filename,omitempty"`
+	Spec           map[string]any `json:"spec,omitempty"`
 }
 
 // svcCreateCommand validates a command request, enforces the role whitelist
@@ -796,6 +797,13 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 		args["template_name"] = t.Name
 		args["job_name"] = jobNameOfSpec(t.Spec, t.Name)
 		args["spec"] = t.Spec
+	case proto.CmdSaveJob:
+		clean, err := sanitizeJobSpec(in.Spec)
+		if err != nil {
+			return Command{}, errBadRequest("validation", err.Error())
+		}
+		args["spec"] = clean
+		args["job_name"] = clean["job_name"]
 	case proto.CmdSettingsUpdate:
 		args["soft_email"] = strings.TrimSpace(in.SoftEmail)
 		args["backup_data_path"] = strings.TrimSpace(in.BackupDataPath)

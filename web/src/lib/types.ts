@@ -276,6 +276,7 @@ export interface CommandInput {
   soft_email?: string;
   backup_data_path?: string;
   filename?: string;
+  spec?: Record<string, unknown>;
 }
 
 export interface Run {

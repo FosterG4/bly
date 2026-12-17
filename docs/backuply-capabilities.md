@@ -82,10 +82,10 @@ Details from per-command `-h` (verified flags):
 | Refresh, refresh license, update Backuply, repair | `--refresh-license`, `--update`, `--repair` | refresh/update wired ✅ earlier; `--repair` ❓ verify |
 | Users list (+last backup, count) | `act=users` + `--list_accounts` | ✅ read |
 | Backup Jobs list | `act=backup` | ✅ |
-| Job create / edit | `act=add_backup` | ✅ |
+| Job create / edit | `act=add_backup` via command `save_job` (hub `sanitizeJobSpec` validates allowlisted fields/patterns; agent `ApplyJob` edits existing by name) | ✅ adapter + live; dashboard **Jobs → New job / Edit / Clone** (JobDialog) wired 2026-12-18 |
 | Job enable / disable | `act=backup update_status=1` | ✅ |
 | Job delete | `act=backup remove_schedule=1 delete_record=<key>` | ✅ |
-| Job clone | read job + `add_backup` with new name | ❓ verify all fields round-trip |
+| Job clone | read job + `add_backup` with new name | ◑ dashboard Clone prefills the JobDialog from the job spec with a new name (create path); full field round-trip for exotic fields (account filters, custom types) unverified |
 | Job run now | Backuply's own per-job cron line: `/usr/local/backuply/bin/php /usr/local/backuply/cli.php --admin_enduser_backup --backup=1 --auto=1 --type=… --backup_method=… --backup_server=ID [--local_backup_path=PATH] [--remote_backup=1] --max_bg_process=N --retry_limit=N --all_users=1 --rotation_limit=N --schedule_id=ID --schedule_type=TYPE` (written to `/etc/cron.d/backuply_admin_autobackups`) | ✅ verified live: replaying the line created `/backup/betatestgdev_backup_full_auto_2026-12-18_02-44-30.tar.gz` (rc 0). ⚠️ `backuply --backup --user=U --type=full --admin_backup=1 --schedule_id=… --auto=1` is NOT equivalent: task Completed but the archive went to `/var/backuply/data/backups/<user>/` and was removed, nothing in `/backup`. Wired as command `run_job` (adapter replays the validated cron line with argv, no shell; operator allowed) + Jobs tab **Run now** |
 | Backup servers list + types | `act=backup_servers` (+ `protocols`) | ✅ list, ✅ 7 types |
 | Destination add / edit | `act=add_backup_server` | 📄 not executed live yet |
@@ -129,6 +129,8 @@ Details from per-command `-h` (verified flags):
 8. **Plugin files are ionCube-encoded** — no source reading; everything must come from docs, `-h` output and live probes.
 
 ## 6. Verified evidence log (newest first)
+
+- 2026-12-18 (WHM test host, read-only monitoring probe for Goal 2): host 4 cores KVM, 8 GB RAM; `/proc/stat` 4 cpu lines, `/proc/loadavg`, `/proc/meminfo` (available 6.8 GB), `/proc/diskstats` (`sda` 159.5G QEMU, `sdb` 512M), `/proc/net/dev` (`eth0`), `iostat -d -k` present `/usr/bin/iostat`, `smartctl` `/usr/sbin/smartctl`, `/proc/mdstat` no arrays, `lsblk -dno NAME,SIZE,ROTA,MODEL` (ROTA 0 on both), `systemd-detect-virt` = kvm; services `systemctl is-active`: httpd, mysqld, mariadb, cpanel, dovecot, exim, crond, sshd active; lsws, nginx, postgresql, postfix, named, pure-ftpd, proftpd inactive; 41 running service units; `ps -eo pid,pcpu,pmem,rss,comm` works.
 
 - 2026-12-18 (WHM test host): `--download` probe — all 8 candidate `--sel_download` JSON shapes returned rc 255, stdout `No Selected files found` / `DOWNLOAD ERROR :`, and `/var/backuply/logs/error_log.log` recorded `FATAL : 1 Uncaught Error: Undefined constant "TECH" in /usr/local/backuply/includes/cli/download.php:104` (called from `download.php(1402): _exit(1)`). No download file was produced; `selection_download/` stayed empty; no `/var/backuply/downloads` dir. Panel theme source shows downloads go through AJAX (`sel_download=1&download_selected=1&backup_filename=…&user=…` → `selecetd_files_arr` JSON like `{"<filename>":["<item>"]}`), not the CLI.
 

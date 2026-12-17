@@ -20,6 +20,7 @@ const (
 	CmdDisableJob     = "disable_job"
 	CmdDeleteJob      = "delete_job"
 	CmdRunJob         = "run_job"
+	CmdSaveJob        = "save_job"
 	CmdRefreshLicense = "refresh_license"
 	CmdUpdate         = "update"
 	CmdSettingsUpdate = "settings_update"
@@ -35,6 +36,7 @@ var allowedCommandTypes = map[string]bool{
 	CmdDisableJob:     true,
 	CmdDeleteJob:      true,
 	CmdRunJob:         true,
+	CmdSaveJob:        true,
 	CmdRefreshLicense: true,
 	CmdUpdate:         true,
 	CmdSettingsUpdate: true,
@@ -52,6 +54,7 @@ func AllowedCommandTypes() []string {
 		CmdDisableJob,
 		CmdDeleteJob,
 		CmdRunJob,
+		CmdSaveJob,
 		CmdRefreshLicense,
 		CmdUpdate,
 		CmdSettingsUpdate,

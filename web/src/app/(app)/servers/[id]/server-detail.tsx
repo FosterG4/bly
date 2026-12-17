@@ -18,6 +18,7 @@ import {
   ShieldAlert,
   Terminal,
   Trash2,
+  Plus,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
@@ -26,6 +27,7 @@ import { useAuth } from '@/components/auth-provider';
 import { PageHeader } from '@/components/page-header';
 import { StatusPill } from '@/components/status-pill';
 import { CommandDialog } from '@/components/command-dialog';
+import { JobDialog, type JobDialogMode } from '@/components/job-dialog';
 import { BundleDialog, ConfirmActionDialog } from '@/components/server-actions';
 import { CopyCommand } from '@/components/install-command';
 import { Button } from '@/components/ui/button';
@@ -34,7 +36,7 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingBlock, Notice } from '@/components/ui/feedback';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
-import type { BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
+import type { ActualJob, BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
 
 const TABS = ['overview', 'users', 'backups', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
 
@@ -560,6 +562,7 @@ export function ServerDetail({ id }: { id: string }) {
   const [cmdDefaultUser, setCmdDefaultUser] = React.useState<string | undefined>(undefined);
   const [cmdDefaultFilename, setCmdDefaultFilename] = React.useState<string | undefined>(undefined);
   const [cmdDefaultJobName, setCmdDefaultJobName] = React.useState<string | undefined>(undefined);
+  const [jobDialog, setJobDialog] = React.useState<{ open: boolean; mode: JobDialogMode; job?: ActualJob }>({ open: false, mode: 'create' });
   const [bundleDialog, setBundleDialog] = React.useState(false);
   const [editDialog, setEditDialog] = React.useState(false);
   const [deleteDialog, setDeleteDialog] = React.useState(false);
@@ -1007,7 +1010,10 @@ export function ServerDetail({ id }: { id: string }) {
               <CardDescription>Jobs reported by the agent (Backuply CLI API or read-only SQLite)</CardDescription>
             </div>
             {isAdmin && (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => setJobDialog({ open: true, mode: 'create' })}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden /> New job
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => openCommand('enable_job')}>Enable</Button>
                 <Button size="sm" variant="outline" onClick={() => openCommand('disable_job')}>Disable</Button>
                 <Button size="sm" variant="destructive" onClick={() => openCommand('delete_job')}>
@@ -1053,18 +1059,29 @@ export function ServerDetail({ id }: { id: string }) {
                             {String(spec.exclude_files ?? spec.exclude_paths ?? '—')}
                           </td>
                           <td className="px-3 py-2">
-                            {canOperate ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={!s.last_seen_at}
-                                onClick={() => openCommand('run_job', { jobName: j.name })}
-                              >
-                                <Play className="h-3.5 w-3.5" aria-hidden /> Run now
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">read-only</span>
-                            )}
+                            <div className="flex flex-wrap gap-1.5">
+                              {canOperate && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={!s.last_seen_at}
+                                  onClick={() => openCommand('run_job', { jobName: j.name })}
+                                >
+                                  <Play className="h-3.5 w-3.5" aria-hidden /> Run now
+                                </Button>
+                              )}
+                              {isAdmin && (
+                                <>
+                                  <Button size="sm" variant="ghost" onClick={() => setJobDialog({ open: true, mode: 'edit', job: j })}>
+                                    Edit
+                                  </Button>
+                                  <Button size="sm" variant="ghost" onClick={() => setJobDialog({ open: true, mode: 'clone', job: j })}>
+                                    Clone
+                                  </Button>
+                                </>
+                              )}
+                              {!canOperate && !isAdmin && <span className="text-xs text-muted-foreground">read-only</span>}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1485,6 +1502,13 @@ export function ServerDetail({ id }: { id: string }) {
       </Dialog>
 
       <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} defaultFilename={cmdDefaultFilename} defaultJobName={cmdDefaultJobName} />
+      <JobDialog
+        open={jobDialog.open}
+        onOpenChange={(v) => setJobDialog((d) => ({ ...d, open: v }))}
+        server={s}
+        job={jobDialog.job}
+        mode={jobDialog.mode}
+      />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
       <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
       <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />
