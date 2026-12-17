@@ -211,6 +211,15 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 		rep.RestorePoints = rps
 	}
 
+	// Current Backuply settings (read-only, secrets removed by the allowlist).
+	if st, err := r.collectSettings(ctx); err == nil {
+		if len(st) > 0 {
+			rep.Settings = st
+		}
+	} else {
+		warn("backuply settings read failed: %v", err)
+	}
+
 	// Errors from logs.
 	for _, src := range []string{"error_log.log", "admin_backup.log", "admin_enduser_backup.log"} {
 		path := filepath.Join(r.opts.LogDir, src)

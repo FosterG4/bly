@@ -129,6 +129,10 @@ func fakeExecutor(t *testing.T, calls *[][]string) ExecFunc {
 			return `[{"filename":"demo_backup_full_2026-12-16_01-00-00.tar.gz","type":"full","backup_method":"compressed","date":"2026-12-16","tech":"tar","size":1024,"size_human":"1.00 KB"}]`, "", nil
 		case joined == "--api act=backup":
 			return `{"title":"Admin Panel","list_autobackup_crons":{"1":{"schedule_id":"uPWzBnq2","cron":"30 2 * * *","backup_name":"gbtest1","backup_method":"compressed","backup_server":"Local (\/backup)","type":"full","local_backup_path":"\/backup","selected_users":"all","schedule_status":1}}}`, "", nil
+		case joined == "--api act=settings":
+			return `{"soft_email":"ops@example.test","timezone":"Asia\/Jakarta","off":0,"mail_pass":"MUST-NOT-LEAK"}`, "", nil
+		case joined == "--api act=email":
+			return `{"mail":1,"mail_server":"smtp.example.test","webhook_slack":"https://hooks.example/x","webhook_pushbullet_token":"MUST-NOT-LEAK"}`, "", nil
 		case strings.HasPrefix(joined, "--api act=add_backup"):
 			return `{"title":"Admin Panel","done":{"msg":"Backup schedule added succesfully"}}`, "", nil
 		case strings.HasPrefix(joined, "--api act=backup update_status=1"):
@@ -512,6 +516,10 @@ func TestParseJobListUIScheduleShapeAndRemoteServer(t *testing.T) {
 			return "OK\n", "", nil
 		case "--api act=backup":
 			return apiOut, "", nil
+		case "--api act=settings":
+			return `{"soft_email":"ops@example.test","timezone":"UTC"}`, "", nil
+		case "--api act=email":
+			return `{"mail":1}`, "", nil
 		}
 		return "", "", errors.New("unexpected command: " + strings.Join(args, " "))
 	}
@@ -534,5 +542,8 @@ func TestParseJobListUIScheduleShapeAndRemoteServer(t *testing.T) {
 	}
 	if got1 != "-1" || got2 != "1" {
 		t.Errorf("CollectState backup_server ids = %q, %q; want -1, 1", got1, got2)
+	}
+	if got := fmt.Sprint(rep.Settings["soft_email"]); got != "ops@example.test" {
+		t.Errorf("CollectState settings soft_email = %q", got)
 	}
 }

@@ -60,8 +60,12 @@ func (f *Fake) CollectState(ctx context.Context) (proto.Report, error) {
 		},
 		Adapter:      proto.AdapterInfo{Name: "backuply", Version: AdapterVersion, Mode: "fake"},
 		Capabilities: f.Capabilities(),
-		BackupRuns:   append([]proto.BackupRun(nil), f.Runs...),
-		Errors:       append([]proto.LogError(nil), f.Errors...),
+		Settings: map[string]any{
+			"soft_email": "ops@example.test", "timezone": "UTC", "language": "english",
+			"mail": float64(1), "notify_via_slack": float64(0),
+		},
+		BackupRuns: append([]proto.BackupRun(nil), f.Runs...),
+		Errors:     append([]proto.LogError(nil), f.Errors...),
 		Accounts: []proto.Account{
 			{Username: "demo", Status: "Active", BackupsCount: 1},
 		},

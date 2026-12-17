@@ -13,6 +13,28 @@ import (
 	"github.com/gbackup/gbackup/proto"
 )
 
+// sanitizeSettings bounds the settings map reported by the agent (allowlisted
+// keys are enforced in the adapter too, but never trust agent input).
+func sanitizeSettings(in map[string]any) map[string]any {
+	out := map[string]any{}
+	n := 0
+	for k, v := range in {
+		if k == "" || len(k) > 64 || n >= 40 {
+			continue
+		}
+		switch x := v.(type) {
+		case string:
+			out[k] = truncate(sanitizeStr(x, 300), 300)
+		case float64, bool, nil:
+			out[k] = x
+		default:
+			continue
+		}
+		n++
+	}
+	return out
+}
+
 // IngestReport stores the actual state reported by an agent, updates inventory,
 // upserts observed backup runs, and recomputes drift for that server.
 func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string, rep proto.Report) error {
@@ -24,6 +46,7 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 	accountsJSON, _ := json.Marshal(rep.Accounts)
 	destinationsJSON, _ := json.Marshal(rep.Destinations)
 	restorePointsJSON, _ := json.Marshal(rep.RestorePoints)
+	settingsJSON, _ := json.Marshal(sanitizeSettings(rep.Settings))
 	if rep.Disk == nil {
 		diskJSON = []byte("[]")
 	}
@@ -83,6 +106,7 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 			accounts = $25,
 			destinations = $26,
 			restore_points = $27,
+			settings = $28,
 			updated_at = now()
 		WHERE id = $1`,
 		serverID, rep.Inventory.Hostname, now, agentVersion, rep.Adapter.Version, rep.Adapter.Mode,
@@ -90,7 +114,7 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 		rep.Inventory.BackuplyVersion, rep.Inventory.Panel, rep.Inventory.PanelVersion, rep.Inventory.OS,
 		rep.Inventory.License.Type, rep.Inventory.License.Status, rep.Inventory.License.LicensedTo, rep.Inventory.License.ValidTill,
 		rep.Inventory.BackupDataPath, diskJSON, jobsJSON, rep.BackupStatusRaw, rep.TaskDBRaw,
-		resticJSON, errsJSON, warnsJSON, accountsJSON, destinationsJSON, restorePointsJSON,
+		resticJSON, errsJSON, warnsJSON, accountsJSON, destinationsJSON, restorePointsJSON, settingsJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("update server state: %w", err)

@@ -420,6 +420,7 @@ components:
         install_status: { type: string, enum: ['', waiting, running, failed, installed, enrolled] }
         install_message: { type: string }
         install_step_at: { type: [string, 'null'], format: date-time }
+        settings: { type: object, additionalProperties: true, description: allowlisted Backuply settings from act=settings/act=email, secrets removed }
         backuply_version: { type: string }
         panel: { type: string }
         panel_version: { type: string }

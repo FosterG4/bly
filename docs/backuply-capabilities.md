@@ -22,7 +22,7 @@ panel URL with an API key; a WHM session is needed on cPanel).
 | `backup_servers` | none — returns `backup_servers` (dict keyed by id) + `protocols` | ✅ list verified. Fields per server: `name, type, auth_type, backup_location, disk_limit_percent` (+ credentials — never return). Types (protocols): `ssh, softaws, ftp, sftp, dropbox, gdrive, onedrive` (7). Local (`-1`) is not in this map. |
 | `add_backup_server` | `add_backup_server=1, name, type (softaws/ssh/ftp), backup_location, aws_endpoint, aws_region, aws_bucketname, aws_accessKey, aws_secretKey, username, hostname, password, port` | 📄 add/edit documented. **Test connection** and **delete** have no listed CLI action — ❓ (UI has them). |
 | `users` | none — list cPanel users with home/uid/gid/domain/email/quota | ✅ read verified. |
-| `settings` | `editsettings=1, soft_email, off_subject, off_message, del_users_backup_retention, time_format, disable_sysbackup_restore, max_bg_process_autobackup, backup_conn_retries`; docs also show `backup_data_path` | ✅ **read verified** (without `editsettings`): `--api act=settings` returns a settings dict incl. `soft_email, off, off_subject, off_message, timezone, gzip, language, from_email, download_storage_limit, max_allowed_packet, sftp_timeout` (some fields such as `del_users_backup_retention` were not in 1.3.8's read payload). 📄 write documented, not executed. |
+| `settings` | `editsettings=1, soft_email, off_subject, off_message, del_users_backup_retention, time_format, disable_sysbackup_restore, max_bg_process_autobackup, backup_conn_retries`; docs also show `backup_data_path` | ✅ **read verified** (without `editsettings`): `--api act=settings` returns a settings dict incl. `soft_email, off, off_subject, off_message, timezone, gzip, language, from_email, download_storage_limit, max_allowed_packet, sftp_timeout`. ❌ **write rejected on 1.3.8** (2026-12-18): `act=settings editsettings=1 soft_email=…` returns `{"error":{"invalid_path":"Please enter valid retention period !"}}` even when `del_users_backup_retention=30` (+ all other documented params) is supplied; adding `backup_data_path=/var/backuply` returns `{"error":{"invalid_path":"This is restricted path, please use different path !"}}`. Nothing was changed. Existing `settings_update` command (soft_email + optional path) would fail the same way — do not claim settings write works until the real field names are confirmed. |
 | `email` | `editemailsettings=1, mail (1=PHP/2=SMTP), mail_server, mail_port, mail_user, mail_pass` | ✅ **read verified** (no params): `--api act=email` returns `mail, mail_server, mail_port, mail_user, notify_via_slack/discord/custom/pushbullet, webhook_*` (redact `mail_pass` and `webhook_pushbullet_token`). 📄 write documented, not executed. |
 | `tasks` | none — returns `{tasks: {actid: {...}}, num_res, cur_page, ...}` (`tasks` is a dict keyed by actid, not a list) | ✅ read verified — 50 tasks returned, `num_res` is the total (1319 on the test host); each task has `actid, uuid, user, action, action_txt, status_txt, status, progress, created, started, updated, ended, logs`. Source for the Tasks screen (includes panel/cron tasks). |
 | `backup_history` | none — global history list (`history[]`: `actid, status, started, action, ended, action_txt, elapsed_time, users{…}`) | ✅ read verified. |
@@ -101,7 +101,7 @@ Details from per-command `-h` (verified flags):
 | Stop task | `--terminate_task --id` | ❓ verify |
 | Retry task | re-run action | depends on run-now/backup verbs |
 | Account Filters | `add_account_filters` (add or edit per help), read via `act=backup` → `account_filters` | 📄 add/edit not executed; delete ❓ no CLI action listed |
-| Settings (general + end-user backup settings) | `act=settings`, `act=email` (read without params, write with `editsettings=1` / `editemailsettings=1`) | ✅ read; 📄 write not executed yet |
+| Settings (general + end-user backup settings) | `act=settings`, `act=email` (read without params; write with `editsettings=1` / `editemailsettings=1`) | ✅ read (Settings tab); ❌ write rejected by Backuply 1.3.8 validation — reported, not faked |
 | Logs (error/backup/restore/download/sync) | files in `/var/backuply/logs` | ✅ directory read; per-type log names beyond observed set ❓ (appear when used) |
 | Add server + install command | GBackup side: hub `/install.sh`, one-time token, agent package as systemd unit; detect panel/OS and Backuply version | **new GBackup component** — install method for missing Backuply still to capture from official install docs |
 
@@ -117,7 +117,11 @@ Details from per-command `-h` (verified flags):
 3. **Run job now:** confirm the cron-equivalent invocation (`--backup --schedule_id=… --auto=1` or a per-job trigger).
 4. **Selective restore:** verify `--type`/`--restore_contains`/`--sel_restore` on the test account per section 4.4.
 5. ~~Settings read~~ **resolved**: `--api act=settings` and `--api act=email` without params return current settings
-   (see §1). Write path still to verify live.
+   (see §1); the agent collects them (allowlisted, secrets dropped) and the dashboard Settings tab shows them.
+   **Settings write blocked on 1.3.8**: `act=settings editsettings=1` rejects every request with `invalid_path` —
+   "Please enter valid retention period !" even with `del_users_backup_retention=30` and the full documented parameter
+   set, plus a restricted-path check on `backup_data_path`. Needs the panel's real form field names (AJAX/HTML capture)
+   or an official fix before the Settings tab can save values.
 6. **Logs:** observed set `admin_backup.log, admin_enduser_backup.log, error_log.log, task_db.log,
    install_packages.log, cache_clean.log, signing.log`; download/sync/restore log names appear only after running them.
 7. **Installer for missing Backuply:** capture the official install commands (cPanel/WHM, DirectAdmin, Webuzo) before
@@ -126,6 +130,11 @@ Details from per-command `-h` (verified flags):
 
 ## 6. Verified evidence log (newest first)
 
+- 2026-12-18 (WHM test host, settings write probe — nothing changed): `--api act=settings editsettings=1 soft_email=…`
+  → `{"error":{"invalid_path":"Please enter valid retention period !"}}`; same with
+  `del_users_backup_retention=30 time_format=d/m/Y disable_sysbackup_restore=0 max_bg_process_autobackup=1
+  backup_conn_retries=3`; with `backup_data_path=/var/backuply` → `"This is restricted path, please use different path !"`.
+  Read-back still `soft_email=''`. Also verified `--api -h` action list has no test/delete actions.
 - 2026-12-18 (WHM test host, read-only probes): `--api act=settings` (707 B settings dict), `--api act=email`
   (mail mode/server/port/user + notify/webhook flags, secrets masked), `--api act=tasks` (`tasks` dict of 50 by actid,
   `num_res=1319`), `--backup_status --all --json` (`summary` 4 failed / 37 successful; `tasks` dict by status with

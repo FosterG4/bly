@@ -227,6 +227,7 @@ components:
       type: object
       required: [collected_at, inventory, adapter]
       properties:
+        settings: { type: object, additionalProperties: true }
         collected_at: { type: string, format: date-time }
         inventory: { $ref: '#/components/schemas/Inventory' }
         disk:

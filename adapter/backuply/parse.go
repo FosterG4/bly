@@ -169,16 +169,16 @@ func ParseBackupStatusJSON(out string) []proto.BackupRun {
 	}
 	var doc struct {
 		Tasks map[string][]struct {
-			ActID        int    `json:"actid"`
-			User         string `json:"user"`
-			Action       string `json:"action"`
-			StatusTxt    string `json:"status_txt"`
-			Started      int64  `json:"started"`
-			Ended        int64  `json:"ended"`
-			Status       int    `json:"status"`
-			DisplayUser  string `json:"display_user"`
-			StatusLabel  string `json:"status_label"`
-			Progress     int    `json:"progress"`
+			ActID       int    `json:"actid"`
+			User        string `json:"user"`
+			Action      string `json:"action"`
+			StatusTxt   string `json:"status_txt"`
+			Started     int64  `json:"started"`
+			Ended       int64  `json:"ended"`
+			Status      int    `json:"status"`
+			DisplayUser string `json:"display_user"`
+			StatusLabel string `json:"status_label"`
+			Progress    int    `json:"progress"`
 		} `json:"tasks"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &doc); err != nil {

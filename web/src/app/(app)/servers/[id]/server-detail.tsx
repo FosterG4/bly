@@ -36,7 +36,35 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'jobs', 'inventory', 'runs', 'commands'] as const;
+const TABS = ['overview', 'jobs', 'inventory', 'runs', 'settings', 'commands'] as const;
+
+// Human labels for the Backuply settings reported by the agent (act=settings /
+// act=email). Keys are the Backuply field names; secrets are never collected.
+const SETTING_ROWS: [string, string, 'text' | 'flag'][] = [
+  ['soft_email', 'Backuply email (sender)', 'text'],
+  ['from_email', 'From email', 'text'],
+  ['timezone', 'Timezone', 'text'],
+  ['language', 'Language', 'text'],
+  ['off', 'Notifications off', 'flag'],
+  ['off_subject', 'Off subject', 'text'],
+  ['off_message', 'Off message', 'text'],
+  ['off_panel_link', 'Off panel link', 'text'],
+  ['gzip', 'Gzip', 'flag'],
+  ['download_storage_limit', 'Download storage limit', 'text'],
+  ['max_allowed_packet', 'Max allowed packet', 'text'],
+  ['sftp_timeout', 'SFTP timeout', 'text'],
+  ['mail', 'Mail mode (1 = PHP mail, 2 = SMTP)', 'text'],
+  ['mail_server', 'Mail server', 'text'],
+  ['mail_port', 'Mail port', 'text'],
+  ['mail_user', 'Mail user', 'text'],
+  ['notify_via_slack', 'Notify via Slack', 'flag'],
+  ['notify_via_discord', 'Notify via Discord', 'flag'],
+  ['notify_via_custom', 'Notify via custom webhook', 'flag'],
+  ['notify_via_pushbullet', 'Notify via Pushbullet', 'flag'],
+  ['webhook_slack', 'Slack webhook', 'text'],
+  ['webhook_discord', 'Discord webhook', 'text'],
+  ['webhook_custom', 'Custom webhook', 'text'],
+];
 type Tab = (typeof TABS)[number];
 
 function Pre({ text }: { text: string }) {
@@ -377,9 +405,11 @@ export function ServerDetail({ id }: { id: string }) {
                 ? `Inventory (${s.accounts.length})`
                 : t === 'runs'
                   ? 'Runs'
-                  : t === 'commands'
-                    ? `Commands (${d.commands.length})`
-                    : 'Overview'}
+                  : t === 'settings'
+                    ? 'Settings'
+                    : t === 'commands'
+                      ? `Commands (${d.commands.length})`
+                      : 'Overview'}
           </button>
         ))}
       </div>
@@ -814,6 +844,65 @@ export function ServerDetail({ id }: { id: string }) {
                         <td className="px-3 py-2 max-w-[320px] truncate font-mono text-[11px] text-muted-foreground" title={r.message}>{r.message}</td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === 'settings' && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Backuply settings</CardTitle>
+            <CardDescription>
+              Current values read from the server with <code>backuply --api act=settings</code> and <code>act=email</code> on
+              every sync. Secrets are never collected: the mail password and Pushbullet token stay on the server.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Notice tone="warn">
+              Changing settings from the dashboard is not enabled yet: Backuply Server 1.3.8 rejects the documented CLI settings
+              update (<code>act=settings editsettings=1</code>) with &quot;Please enter valid retention period !&quot; and a
+              restricted-path error for <code>backup_data_path</code>. This tab is read-only until the write path is verified.
+            </Notice>
+            {s.last_seen_at === null ? (
+              <Notice tone="info">Waiting for the first sync from the agent.</Notice>
+            ) : SETTING_ROWS.filter(([key]) => key in (s.settings ?? {})).length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No settings reported yet. The agent reports them on its next sync (about 10 seconds).
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">Setting</th>
+                      <th className="px-3 py-2 font-medium">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {SETTING_ROWS.filter(([key]) => key in (s.settings ?? {})).map(([key, label, kind]) => {
+                      const v = s.settings[key];
+                      const text =
+                        v === null || v === undefined || v === ''
+                          ? '—'
+                          : kind === 'flag'
+                            ? Number(v)
+                              ? 'On'
+                              : 'Off'
+                            : String(v);
+                      return (
+                        <tr key={key} className="border-b border-border last:border-0">
+                          <td className="px-3 py-2">
+                            <span className="font-medium">{label}</span>
+                            <span className="ml-2 font-mono text-[11px] text-muted-foreground">{key}</span>
+                          </td>
+                          <td className="px-3 py-2 break-words">{text}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

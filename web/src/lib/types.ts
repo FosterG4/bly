@@ -116,6 +116,7 @@ export interface Server {
   install_status: string;
   install_message: string;
   install_step_at: string | null;
+  settings: Record<string, string | number | boolean | null>;
   disk: DiskUsage[];
   accounts: InventoryAccount[];
   destinations: InventoryDestination[];

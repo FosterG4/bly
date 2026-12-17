@@ -178,6 +178,7 @@ type Report struct {
 	Disk            []DiskUsage    `json:"disk,omitempty"`
 	Accounts        []Account      `json:"accounts,omitempty"`
 	Destinations    []Destination  `json:"destinations,omitempty"`
+	Settings        map[string]any `json:"settings,omitempty"`
 	RestorePoints   []RestorePoint `json:"restore_points,omitempty"`
 	Jobs            []ActualJob    `json:"jobs,omitempty"`
 	BackupRuns      []BackupRun    `json:"backup_runs,omitempty"`
