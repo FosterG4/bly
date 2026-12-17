@@ -42,6 +42,7 @@ services:
       GBACKUP_POLL_SECONDS: ${GBACKUP_POLL_SECONDS:-10}
       # Show a client as offline within ~90s of its last sync (criterion: 2 min).
       GBACKUP_HEARTBEAT_AFTER: ${GBACKUP_HEARTBEAT_AFTER:-90s}
+      GBACKUP_STUCK_TASK_AFTER: ${GBACKUP_STUCK_TASK_AFTER:-30m}
       GBACKUP_FAILED_ALERT_WINDOW: ${GBACKUP_FAILED_ALERT_WINDOW:-24h}
       GBACKUP_MISSED_SCHEDULE_GRACE: ${GBACKUP_MISSED_SCHEDULE_GRACE:-2m}
       # Optional: POST newly appearing alerts (JSON) to this URL.
