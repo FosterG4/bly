@@ -65,6 +65,23 @@ waits for health checks, and wires the dashboard to the hub over the compose net
 - Install the agent bundle from the server page, copy it to the client as `/etc/gbackup/agent.json` (mode `0600`)
   and run the agent; it appears healthy in the dashboard within one poll interval.
 
+### Dashboard on a domain (HTTPS, optional Caddy profile)
+
+To serve the dashboard at `https://<domain>` instead of `http://localhost:3000`, point the domain's DNS A record at the
+host, allow inbound 80/443 (Let's Encrypt HTTP-01) and 8443 (agents), and enable the `tls` compose profile:
+
+```sh
+GBACKUP_DASHBOARD_BIND=0.0.0.0 GBACKUP_DASHBOARD_HOST=dashboard.example.com \
+GBACKUP_DASHBOARD_ORIGIN=https://dashboard.example.com \
+docker compose --profile tls up -d --build
+```
+
+- Caddy (`docker/Caddyfile`) obtains and renews the certificate and proxies to `web:3000`; the web container stays
+  bound to loopback. Put `COMPOSE_PROFILES=tls` in `.env` so plain `docker compose up -d` keeps it enabled.
+- `GBACKUP_DASHBOARD_ORIGIN` (hub env) must include `https://<domain>` or cross-origin protection refuses dashboard
+  writes (login included) with 403; keep `http://localhost:3000` in the list if you also use an SSH tunnel.
+- The hub keeps serving agents on `:8443` with its internal CA.
+
 Manual (non-Docker) development follows.
 
 ## Quick start (local development)

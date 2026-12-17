@@ -115,9 +115,9 @@ production; treat it as disposable and do not store customer data on it.
 | Repo checkout | `/opt/gbackup` (cloned from <https://github.com/FosterG4/bly>, branch `main`) |
 | Start / update | `cd /opt/gbackup && git pull && docker compose up -d --build` (one command starts db + hub + dashboard) |
 | Hub (agents) | `https://dashboard.gdev.site:8443` — published on `0.0.0.0:8443`, TLS with the hub's internal CA (embedded in agent bundles). Set in `/opt/gbackup/.env`: `GBACKUP_HUB_BIND=0.0.0.0`, `GBACKUP_HUB_PUBLIC_URL=https://dashboard.gdev.site:8443`, `GBACKUP_HUB_SANS=hub,dashboard.gdev.site,172.104.173.44` |
-| Dashboard | bound to `127.0.0.1:3000` on the VPS. Open it from this workstation with `ssh -N -L 3000:127.0.0.1:3000 root@172.104.173.44` and browse <http://localhost:3000>. The session cookie is `__Host-` (Secure), so it needs `localhost`/HTTPS — do not expose port 3000 as plain HTTP on a public IP. |
+| Dashboard | <https://dashboard.gdev.site> — Caddy (compose profile `tls`, `docker/Caddyfile`) terminates Let's Encrypt TLS on public ports 80/443 and proxies to `web:3000`; the web container stays bound to `127.0.0.1:3000`. `/opt/gbackup/.env` sets `COMPOSE_PROFILES=tls`, `GBACKUP_DASHBOARD_BIND=0.0.0.0`, `GBACKUP_DASHBOARD_HOST=dashboard.gdev.site` and `GBACKUP_DASHBOARD_ORIGIN=https://dashboard.gdev.site,http://localhost:3000,http://127.0.0.1:3000` (the localhost entries keep the SSH-tunnel fallback `ssh -N -L 3000:127.0.0.1:3000 root@172.104.173.44` working). Never expose port 3000 directly: the session cookie is `__Host-` (Secure). |
 | Secrets | `GBACKUP_ADMIN_PASSWORD` and `GBACKUP_KEK` are only in `/opt/gbackup/.env` on the VPS (gitignored). Never commit them or paste them into docs. |
-| Firewall | `ufw` is inactive; only 22 (SSH) and 8443 (hub) are intended to be reachable from outside. |
+| Firewall | `ufw` is inactive; only 22 (SSH), 80/443 (Caddy ACME + dashboard HTTPS) and 8443 (hub for agents) are intended to be reachable from outside. |
 
 Notes:
 

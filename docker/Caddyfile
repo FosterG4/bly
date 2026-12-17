@@ -1,0 +1,17 @@
+# Optional HTTPS front for the dashboard (compose profile "tls").
+#
+# Caddy obtains and renews a Let's Encrypt certificate for the dashboard domain
+# (HTTP-01 needs public ports 80/443) and proxies everything to the Next.js
+# dashboard on the compose network. The web container itself stays bound to
+# loopback:3000; only Caddy is exposed. The dashboard session cookie is
+# __Host- (Secure), so serving it over https://<domain> is what lets a browser
+# use the dashboard without a localhost SSH tunnel.
+#
+# Enable with: docker compose --profile tls up -d --build
+#   GBACKUP_DASHBOARD_HOST=dashboard.example.com
+#   GBACKUP_DASHBOARD_BIND=0.0.0.0
+#   GBACKUP_DASHBOARD_ORIGIN=https://dashboard.example.com
+{$GBACKUP_DASHBOARD_HOST:dashboard.gdev.site} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}

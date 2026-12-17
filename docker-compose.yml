@@ -82,6 +82,29 @@ services:
       timeout: 5s
       retries: 30
 
+  # Optional HTTPS front for the dashboard (profile "tls"): Caddy gets a
+  # Let's Encrypt certificate for GBACKUP_DASHBOARD_HOST and proxies to web:3000.
+  # Enable with GBACKUP_DASHBOARD_BIND=0.0.0.0, a DNS A record for the domain
+  # and GBACKUP_DASHBOARD_ORIGIN=https://<domain> in the hub environment.
+  caddy:
+    image: caddy:2
+    profiles: ["tls"]
+    restart: unless-stopped
+    environment:
+      GBACKUP_DASHBOARD_HOST: ${GBACKUP_DASHBOARD_HOST:-dashboard.gdev.site}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "${GBACKUP_DASHBOARD_BIND:-127.0.0.1}:80:80"
+      - "${GBACKUP_DASHBOARD_BIND:-127.0.0.1}:443:443"
+    depends_on:
+      web:
+        condition: service_healthy
+
 volumes:
   pgdata:
   certs:
+  caddy_data:
+  caddy_config:
