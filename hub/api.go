@@ -132,6 +132,10 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/servers/{id}/bundle", withAPIID(h.apiIssueBundle))
 	mux.HandleFunc("POST /api/v1/servers/{id}/install-token", withAPIID(h.apiIssueInstallToken))
 	mux.HandleFunc("GET /api/v1/servers/{id}/metrics", withAPIID(h.apiServerMetrics))
+	mux.HandleFunc("GET /api/v1/incidents", h.apiListIncidents)
+	mux.HandleFunc("POST /api/v1/incidents/{id}/ack", withAPIID(h.apiAckIncident))
+	mux.HandleFunc("GET /api/v1/servers/{id}/services", withAPIID(h.apiServerServices))
+	mux.HandleFunc("PUT /api/v1/servers/{id}/services/watch", withAPIID(h.apiPutServiceWatch))
 	mux.HandleFunc("GET /api/v1/servers/{id}/alert-settings", withAPIID(h.apiGetAlertSettings))
 	mux.HandleFunc("PUT /api/v1/servers/{id}/alert-settings", withAPIID(h.apiPutAlertSettings))
 

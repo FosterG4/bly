@@ -641,25 +641,53 @@ func collectServiceStates(ctx context.Context) []proto.ServiceState {
 		return nil
 	}
 	names := make([]string, 0, len(serviceGroups))
+	groupOf := map[string]string{}
 	for _, g := range serviceGroups {
 		names = append(names, g.name)
+		if groupOf[g.name] == "" {
+			groupOf[g.name] = g.group
+		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "systemctl", append([]string{"is-active", "--"}, names...)...)
+	// One call for every candidate unit: read-only properties.
+	cmd := exec.CommandContext(cctx, "systemctl", append([]string{"show", "--property=Id,LoadState,ActiveState,SubState,NRestarts,ActiveEnterTimestamp", "--"}, names...)...)
 	out, _ := cmd.Output()
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	var res []proto.ServiceState
-	for i, name := range names {
-		if i >= len(lines) {
-			break
+	// Output is key=value blocks separated by a blank line, in the order asked.
+	blocks := strings.Split(strings.TrimSpace(string(out)), "\n\n")
+	for _, b := range blocks {
+		kv := map[string]string{}
+		for _, line := range strings.Split(b, "\n") {
+			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+			if ok {
+				kv[k] = v
+			}
 		}
-		st := strings.TrimSpace(lines[i])
-		if st == "" || st == "unknown" {
-			continue // unit not installed on this server
+		id := strings.TrimSuffix(kv["Id"], ".service")
+		if id == "" || kv["LoadState"] == "" || kv["LoadState"] == "not-found" {
+			continue
 		}
-		res = append(res, proto.ServiceState{Name: name, Group: serviceGroups[i].group, Active: st == "active", Status: st})
+		st := kv["ActiveState"]
+		if st == "" {
+			continue
+		}
+		n := 0
+		if v, err := strconv.Atoi(kv["NRestarts"]); err == nil && v >= 0 {
+			n = v
+		}
+		since := ""
+		if ts := strings.TrimSpace(kv["ActiveEnterTimestamp"]); ts != "" && ts != "n/a" {
+			if t, err := time.Parse("Mon 2006-01-02 15:04:05 MST", ts); err == nil {
+				since = t.UTC().Format(time.RFC3339)
+			}
+		}
+		res = append(res, proto.ServiceState{
+			Name: id, Group: groupOf[id], Active: st == "active", Status: st,
+			SubState: kv["SubState"], Restarts: n, ActiveSince: since,
+		})
 	}
+	sort.Slice(res, func(i, j int) bool { return res[i].Name < res[j].Name })
 	return res
 }
 

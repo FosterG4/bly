@@ -176,6 +176,7 @@ func main() {
 
 	// Background reconcile loop: recompute drift and evaluate alerts.
 	startMonitoring(ctx, pool)
+	startIncidentLoop(ctx, pool, hub.alerts.HeartbeatAfter)
 	go hub.reconcileLoop(ctx)
 
 	<-ctx.Done()

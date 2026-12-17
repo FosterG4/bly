@@ -127,10 +127,13 @@ type ProcSample struct {
 }
 
 type ServiceState struct {
-	Name   string `json:"name"`
-	Group  string `json:"group,omitempty"`
-	Active bool   `json:"active"`
-	Status string `json:"status"`
+	Name        string `json:"name"`
+	Group       string `json:"group,omitempty"`
+	Active      bool   `json:"active"`
+	Status      string `json:"status"`
+	SubState    string `json:"sub_state,omitempty"`
+	Restarts    int    `json:"restarts,omitempty"`
+	ActiveSince string `json:"active_since,omitempty"`
 }
 
 type DiskHealth struct {

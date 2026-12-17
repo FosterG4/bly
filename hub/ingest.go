@@ -372,6 +372,13 @@ func (st *Store) computeAlertsFrom(ctx context.Context, cfg AlertConfig, servers
 	}
 	alerts = append(alerts, failedAlerts...)
 
+	// Open service/server incidents (Goal 3) share the alert channels.
+	if inc, ierr := st.openIncidentAlerts(ctx); ierr == nil {
+		alerts = append(alerts, inc...)
+	} else {
+		log.Printf("[hub] incident alerts: %v", ierr)
+	}
+
 	// Monitoring threshold alerts (Goal 2) from metric samples / specs.
 	if mon, merr := st.computeMonitorAlerts(ctx, servers, now); merr == nil {
 		alerts = append(alerts, mon...)
