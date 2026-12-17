@@ -10,7 +10,7 @@ import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Select } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/ui/feedback';
 
 export default function IncidentsPage() {
@@ -27,6 +27,18 @@ export default function IncidentsPage() {
       void qc.invalidateQueries({ queryKey: ['alerts'] });
     },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not acknowledge'),
+  });
+  const [editId, setEditId] = React.useState<string | null>(null);
+  const [noteText, setNoteText] = React.useState('');
+  const note = useMutation({
+    mutationFn: (vars: { id: string; notes: string }) => api.incidentNote(vars.id, vars.notes),
+    onSuccess: () => {
+      toast.success('Note saved');
+      setEditId(null);
+      setNoteText('');
+      void qc.invalidateQueries({ queryKey: ['incidents'] });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not save note'),
   });
   const list = q.data?.incidents ?? [];
   return (
@@ -78,7 +90,31 @@ export default function IncidentsPage() {
                       <td className="px-3 py-2 text-[12px]">{i.reason}</td>
                       <td className="px-3 py-2 whitespace-nowrap text-[12px]" title={fmtDate(i.started_at)}>{fmtAgo(i.started_at)}</td>
                       <td className="px-3 py-2 tabular text-[12px]">{i.duration_sec !== undefined ? `${i.duration_sec}s` : '—'}</td>
-                      <td className="px-3 py-2 max-w-[180px] truncate text-[12px] text-muted-foreground" title={i.notes || ''}>{i.notes || '—'}</td>
+                      <td className="px-3 py-2 max-w-[220px] text-[12px] text-muted-foreground">
+                        {editId === i.id ? (
+                          <div className="flex items-center gap-1">
+                            <Input
+                              aria-label="Incident note"
+                              className="h-8 w-40 text-xs"
+                              maxLength={2000}
+                              value={noteText}
+                              onChange={(e) => setNoteText(e.target.value)}
+                              placeholder="Add a note…"
+                            />
+                            <Button size="sm" disabled={note.isPending} onClick={() => note.mutate({ id: i.id, notes: noteText })}>Save</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setEditId(null)}>Cancel</Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="truncate" title={i.notes || ''}>{i.notes || '—'}</span>
+                            {isAdmin && (
+                              <Button size="sm" variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => { setEditId(i.id); setNoteText(i.notes || ''); }}>
+                                {i.notes ? 'Edit note' : 'Add note'}
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-3 py-2">
                         {isAdmin && !i.ended_at && i.state === 'open' ? (
                           <Button size="sm" variant="outline" disabled={ack.isPending} onClick={() => ack.mutate(i.id)}>Acknowledge</Button>

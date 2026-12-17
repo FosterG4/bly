@@ -12,6 +12,36 @@ info:
 servers:
   - url: /api/v1
 paths:
+  /api/v1/incidents:
+    get:
+      summary: Incidents history (state=open|acknowledged|resolved|all, optional server_id)
+      responses:
+        '200':
+          description: incidents list with duration
+  /api/v1/incidents/{id}/ack:
+    post:
+      summary: Acknowledge an open incident (admin)
+      responses:
+        '200':
+          description: acknowledged
+  /api/v1/incidents/{id}/notes:
+    post:
+      summary: Set incident notes (admin, max 2000 chars)
+      responses:
+        '200':
+          description: saved
+  /api/v1/servers/{id}/services:
+    get:
+      summary: Detected services, watched services and watch state for one server
+      responses:
+        '200':
+          description: services
+  /api/v1/servers/{id}/services/watch:
+    put:
+      summary: Replace the watched service list (admin, allowlisted names)
+      responses:
+        '200':
+          description: saved
   /api/v1/servers/{id}/metrics:
     get:
       summary: Monitoring data for one server (specs, current sample, chart series)
