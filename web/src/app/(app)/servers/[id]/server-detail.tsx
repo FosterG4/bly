@@ -1183,7 +1183,7 @@ export function ServerDetail({ id }: { id: string }) {
         </>
       )}
 
-      {tab === 'monitoring' && <MonitoringTab server={s} />}
+      {tab === 'monitoring' && <MonitoringTab server={s} runs={detail.data?.runs ?? []} />}
 
       {tab === 'services' && <ServicesTab server={s} canAdmin={isAdmin} />}
 

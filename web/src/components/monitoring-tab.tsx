@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { fmtBytes, fmtDate } from '@/lib/utils';
 import type { AlertSettingsResponse, MetricPoint, MetricsResponse, MonitorRules, ProcSample, Server } from '@/lib/types';
+
+type OverlayRun = { id: string; kind: string; status: string; started_at: string | null; finished_at: string | null };
 import { Badge } from './ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { EmptyState, ErrorState, LoadingBlock, Notice } from './ui/feedback';
@@ -23,6 +25,7 @@ function LineChart({
   maxHint,
   minHint,
   invert,
+  runs,
 }: {
   title: string;
   series: ChartSeries[];
@@ -30,6 +33,7 @@ function LineChart({
   maxHint?: number;
   minHint?: number;
   invert?: boolean;
+  runs?: OverlayRun[];
 }) {
   const pts = series.filter((p) => p.avg !== undefined || p.max !== undefined);
   if (pts.length === 0) {
@@ -67,6 +71,14 @@ function LineChart({
     return d;
   };
   const last = pts[pts.length - 1];
+  const t0 = new Date(pts[0].at).getTime();
+  const t1 = new Date(pts[pts.length - 1].at).getTime();
+  const overlays = (runs ?? []).filter((r) => {
+    if (!r.started_at) return false;
+    const a = new Date(r.started_at).getTime();
+    const b = r.finished_at ? new Date(r.finished_at).getTime() : a + 60000;
+    return b >= t0 && a <= t1 && t1 > t0;
+  });
   const fmt = (v?: number) => (typeof v === 'number' ? `${v.toFixed(unit === 'B/s' ? 0 : 1)} ${unit}` : '—');
   return (
     <div className="rounded-[8px] border border-border p-3">
@@ -82,6 +94,14 @@ function LineChart({
         {[0, 0.5, 1].map((f) => (
           <line key={f} x1={0} x2={W} y1={PAD + f * (H - 2 * PAD)} y2={PAD + f * (H - 2 * PAD)} stroke="var(--border)" strokeWidth="0.6" />
         ))}
+        {overlays.map((r) => {
+          const a = new Date(r.started_at as string).getTime();
+          const b = r.finished_at ? new Date(r.finished_at).getTime() : a + 60000;
+          const xa = PAD + ((Math.max(a, t0) - t0) / (t1 - t0)) * (W - 2 * PAD);
+          const xb = PAD + ((Math.min(Math.max(b, a + 1000), t1) - t0) / (t1 - t0)) * (W - 2 * PAD);
+          const color = /restore/i.test(r.kind) ? '#d97706' : /backup/i.test(r.kind) ? '#2563eb' : '#6b7280';
+          return <rect key={r.id} x={xa} y={PAD} width={Math.max(2, xb - xa)} height={H - 2 * PAD} fill={color} opacity="0.16" />;
+        })}
         <path d={path('max')} fill="none" stroke="var(--muted-foreground)" strokeOpacity="0.55" strokeWidth="1" strokeDasharray="3 3" />
         {pts.some((p) => typeof p.min === 'number') && (
           <path d={path('min')} fill="none" stroke="var(--muted-foreground)" strokeOpacity="0.7" strokeWidth="1" />
@@ -276,7 +296,7 @@ function AlertSettingsCard({ server }: { server: Server }) {
   );
 }
 
-export function MonitoringTab({ server }: { server: Server }) {
+export function MonitoringTab({ server, runs }: { server: Server; runs?: OverlayRun[] }) {
   const [range, setRange] = React.useState<RangeKey>('1h');
   const [nowMs, setNowMs] = React.useState(0);
   React.useEffect(() => {
@@ -420,12 +440,12 @@ export function MonitoringTab({ server }: { server: Server }) {
           )}
 
           <div className="grid gap-3 lg:grid-cols-2">
-            <LineChart title="CPU usage % (avg solid, max dashed)" series={cpuSeries} unit="%" maxHint={100} />
-            <LineChart title="Available memory % (avg solid, min solid)" series={memSeries} unit="%" maxHint={100} />
-            <LineChart title="Disk space used % (max mount)" series={diskSeries} unit="%" maxHint={100} />
-            <LineChart title="Disk busy % (max device)" series={ioSeries} unit="%" maxHint={100} />
-            <LineChart title="Network received" series={rxSeries} unit="B/s" />
-            <LineChart title="Network sent" series={txSeries} unit="B/s" />
+            <LineChart title="CPU usage % (avg solid, max dashed)" series={cpuSeries} unit="%" maxHint={100}  runs={runs} />
+            <LineChart title="Available memory % (avg solid, min solid)" series={memSeries} unit="%" maxHint={100}  runs={runs} />
+            <LineChart title="Disk space used % (max mount)" series={diskSeries} unit="%" maxHint={100}  runs={runs} />
+            <LineChart title="Disk busy % (max device)" series={ioSeries} unit="%" maxHint={100}  runs={runs} />
+            <LineChart title="Network received" series={rxSeries} unit="B/s"  runs={runs} />
+            <LineChart title="Network sent" series={txSeries} unit="B/s"  runs={runs} />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
