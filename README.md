@@ -67,7 +67,7 @@ waits for health checks, and wires the dashboard to the hub over the compose net
   expires (`GBACKUP_INSTALL_TOKEN_TTL`, default 1h); regenerate it from the server page if needed. The installer checks
   OS/panel/Backuply, installs the agent as a systemd service and enrolls it (the token is exchanged for a client
   certificate; the agent then talks mTLS), and the dashboard turns **Online** by itself. Re-running a fresh command
-  repairs/upgrades the same server; `--uninstall` removes the agent.
+  repairs/upgrades the same server. On the server, `sudo gbackup-agent-uninstall` (helper installed alongside the agent, no network needed) or `curl -fsSL <base>/install.sh | sudo bash -s -- --uninstall` removes the agent; the server page's **Agent setup / uninstall** dialog shows both commands with copy buttons at any time.
 - Legacy/manual alternative: **Issue bundle** on the server page, copy the JSON to `/etc/gbackup/agent.json` (mode
   `0600`) and run the agent; it appears healthy in the dashboard within one poll interval.
 

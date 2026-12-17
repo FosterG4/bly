@@ -193,6 +193,7 @@ export function ServerDetail({ id }: { id: string }) {
   const [confirmCommand, setConfirmCommand] = React.useState<{ cmd: Command; action: 'confirm' | 'cancel' } | null>(null);
   const [actionError, setActionError] = React.useState('');
   const [installInfo, setInstallInfo] = React.useState<InstallCommand | null>(null);
+  const [agentDialog, setAgentDialog] = React.useState(false);
 
   const detail = useQuery({
     queryKey: ['server', id],
@@ -317,6 +318,16 @@ export function ServerDetail({ id }: { id: string }) {
                 <Button size="sm" variant="outline" onClick={() => openCommand('restore')}>
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restore backup
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setAgentDialog(true);
+                    if (!installInfo) installMut.mutate();
+                  }}
+                >
+                  <Terminal className="h-3.5 w-3.5" aria-hidden /> Agent setup / uninstall
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => setBundleDialog(true)}>
                   <KeyRound className="h-3.5 w-3.5" aria-hidden /> Issue bundle
                 </Button>
@@ -404,12 +415,11 @@ export function ServerDetail({ id }: { id: string }) {
                       One-time token, expires {new Date(installInfo.expires_at).toLocaleString()}. Generating a new command
                       invalidates this one.
                     </p>
-                    <details className="text-xs text-muted-foreground">
-                      <summary className="cursor-pointer">Uninstall command</summary>
-                      <div className="mt-2">
-                        <CopyCommand command={installInfo.uninstall_command} label="Uninstall" />
-                      </div>
-                    </details>
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Uninstall the agent</p>
+                      <CopyCommand command={installInfo.local_uninstall_command} label="On the server, no network needed" />
+                      <CopyCommand command={installInfo.uninstall_command} label="Or via the hub" />
+                    </div>
                   </>
                 ) : (
                   <div className="flex flex-wrap items-center gap-3">
@@ -420,7 +430,6 @@ export function ServerDetail({ id }: { id: string }) {
                     ) : (
                       <p className="text-sm text-muted-foreground">An admin can generate the install command.</p>
                     )}
-                    <span className="text-xs text-muted-foreground">Existing bundle flow: Issue bundle (legacy).</span>
                   </div>
                 )}
               </CardContent>
@@ -874,6 +883,65 @@ export function ServerDetail({ id }: { id: string }) {
           {!isAdmin && <span>Only admins can run maintenance commands.</span>}
         </div>
       </div>
+
+      <Dialog open={agentDialog} onOpenChange={setAgentDialog}>
+        <DialogContent
+          title="Agent setup / uninstall"
+          description={
+            s.last_seen_at
+              ? 'Repair or upgrade the agent, or remove it from the server.'
+              : 'Run one command on the server as root, then this page turns Online by itself.'
+          }
+        >
+          <div className="space-y-3">
+            {!isAdmin ? (
+              <Notice tone="info">Only admins can generate commands or uninstall the agent.</Notice>
+            ) : (
+              <>
+                {installInfo ? (
+                  <>
+                    <CopyCommand
+                      command={installInfo.command}
+                      label={s.last_seen_at ? 'Repair / upgrade command (run as root on the server)' : 'Install command (run as root on the server)'}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      One-time token, expires {new Date(installInfo.expires_at).toLocaleString()}. Running it on a server that
+                      is already enrolled keeps the enrollment and only upgrades/repairs the agent (no duplicate server).
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {installMut.isPending ? 'Generating install command…' : 'No install command generated yet.'}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => installMut.mutate()} disabled={installMut.isPending || s.status === 'disabled'}>
+                    {installInfo ? 'New install command' : 'Generate install command'}
+                  </Button>
+                </div>
+                <div className="space-y-2 border-t border-border pt-3">
+                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Uninstall the agent</p>
+                  <CopyCommand
+                    command={installInfo?.local_uninstall_command ?? 'sudo gbackup-agent-uninstall'}
+                    label="On the server (no network needed; installed by the installer)"
+                  />
+                  <CopyCommand
+                    command={
+                      installInfo?.uninstall_command ??
+                      `curl -fsSL ${typeof window !== 'undefined' ? window.location.origin : ''}/install.sh | sudo bash -s -- --uninstall`
+                    }
+                    label="Or via the hub"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Uninstalling removes the agent, its systemd service and /etc/gbackup; backup archives are not touched. Delete
+                    the server in the dashboard afterwards if you no longer need it.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />

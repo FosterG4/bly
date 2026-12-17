@@ -3,6 +3,7 @@
 #
 #   curl -fsSL <dashboard>/install.sh | sudo bash -s -- --token=***
 #   curl -fsSL <dashboard>/install.sh | sudo bash -s -- --uninstall
+#   sudo gbackup-agent-uninstall        (local helper, no network needed)
 #
 # The token is single-use and expires (default 1 hour); generate a new command
 # in the dashboard if it stopped working. Re-running with a fresh command
@@ -31,7 +32,7 @@ usage() {
   cat <<'USAGE'
 Usage:
   install.sh --token=***       install, repair or upgrade the GBackup agent
-  install.sh --uninstall [--token=***]
+  install.sh --uninstall       remove the agent (or run: sudo gbackup-agent-uninstall)
 Options:
   --hub=URL       override the hub URL baked into this script
   --force         discard an existing enrollment and enroll again with --token
@@ -94,7 +95,7 @@ if [ "$MODE" = "uninstall" ]; then
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now gbackup-agent >/dev/null 2>&1 || true
   fi
-  rm -f "$UNIT_PATH" "$BIN_PATH" "$CONFIG_FILE"
+  rm -f "$UNIT_PATH" "$BIN_PATH" "$CONFIG_FILE" /usr/local/bin/gbackup-agent-uninstall
   rm -rf "$CONFIG_DIR"
   if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
@@ -200,6 +201,20 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 UNIT
+# Local uninstall helper: removes the agent without needing the hub/network.
+cat > /usr/local/bin/gbackup-agent-uninstall <<'UNINSTALL'
+#!/usr/bin/env bash
+# Removes the GBackup agent from this server (no network needed).
+set -euo pipefail
+[ "$(id -u)" = "0" ] || { echo "[gbackup] run as root: sudo gbackup-agent-uninstall" >&2; exit 1; }
+systemctl disable --now gbackup-agent >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/gbackup-agent.service /usr/local/bin/gbackup-agent /usr/local/bin/gbackup-agent-uninstall
+rm -rf /etc/gbackup
+command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload >/dev/null 2>&1 || true
+echo "[gbackup] GBackup agent uninstalled."
+UNINSTALL
+chmod 755 /usr/local/bin/gbackup-agent-uninstall
+
 systemctl daemon-reload
 systemctl enable gbackup-agent >/dev/null 2>&1 || true
 systemctl restart gbackup-agent || fail "systemd could not start gbackup-agent" "run: journalctl -u gbackup-agent -n 80"
@@ -239,3 +254,4 @@ systemctl is-active --quiet gbackup-agent \
 
 report "$TOKEN" installed "done" "agent installed and running"
 say "GBackup agent installed and running. The dashboard shows this server Online within seconds."
+say "To remove it later on this server: sudo gbackup-agent-uninstall"

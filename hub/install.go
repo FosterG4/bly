@@ -24,11 +24,12 @@ var installScriptTemplate string
 // installInfo is returned when an install command is created. The token is a
 // one-time enrollment credential; only its hash is stored.
 type installInfo struct {
-	ServerID         string    `json:"server_id"`
-	Token            string    `json:"token"`
-	Command          string    `json:"command"`
-	UninstallCommand string    `json:"uninstall_command"`
-	ExpiresAt        time.Time `json:"expires_at"`
+	ServerID              string    `json:"server_id"`
+	Token                 string    `json:"token"`
+	Command               string    `json:"command"`
+	UninstallCommand      string    `json:"uninstall_command"`
+	LocalUninstallCommand string    `json:"local_uninstall_command"`
+	ExpiresAt             time.Time `json:"expires_at"`
 }
 
 // installBase is the URL the installer downloads the script, the agent binary
@@ -77,7 +78,7 @@ func (h *Hub) svcIssueInstallToken(ctx context.Context, u *User, serverID string
 	if _, err := tx.Exec(ctx, `INSERT INTO install_tokens (server_id, token_hash, expires_at) VALUES ($1, $2, $3)`, serverID, hash, expires); err != nil {
 		return installInfo{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE servers SET install_status = 'waiting', install_message = '', install_step_at = now(), updated_at = now() WHERE id = $1`, serverID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE servers SET install_status = 'waiting', install_message = '', install_step_at = now(), updated_at = now() WHERE id = $1 AND last_seen_at IS NULL`, serverID); err != nil {
 		return installInfo{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -88,11 +89,12 @@ func (h *Hub) svcIssueInstallToken(ctx context.Context, u *User, serverID string
 		h.svcAudit(ctx, u, "server_install_token", "server", serverID, map[string]any{"name": srv.Name, "expires_at": expires})
 	}
 	return installInfo{
-		ServerID:         serverID,
-		Token:            token,
-		Command:          fmt.Sprintf("curl -fsSL %s/install.sh | sudo bash -s -- --token=%s", base, token),
-		UninstallCommand: fmt.Sprintf("curl -fsSL %s/install.sh | sudo bash -s -- --uninstall", base),
-		ExpiresAt:        expires,
+		ServerID:              serverID,
+		Token:                 token,
+		Command:               fmt.Sprintf("curl -fsSL %s/install.sh | sudo bash -s -- --token=%s", base, token),
+		UninstallCommand:      fmt.Sprintf("curl -fsSL %s/install.sh | sudo bash -s -- --uninstall", base),
+		LocalUninstallCommand: "sudo gbackup-agent-uninstall",
+		ExpiresAt:             expires,
 	}, nil
 }
 

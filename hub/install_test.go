@@ -17,6 +17,8 @@ func TestRenderInstallScript(t *testing.T) {
 		"/install/agent",
 		"systemctl enable gbackup-agent",
 		"GBackup agent installed and running",
+		"/usr/local/bin/gbackup-agent-uninstall",
+		"sudo gbackup-agent-uninstall",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("rendered script missing %q", want)

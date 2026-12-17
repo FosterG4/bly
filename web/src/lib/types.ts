@@ -145,6 +145,7 @@ export interface InstallCommand {
   token: string;
   command: string;
   uninstall_command: string;
+  local_uninstall_command: string;
   expires_at: string;
 }
 

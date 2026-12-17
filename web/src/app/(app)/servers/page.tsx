@@ -98,12 +98,11 @@ function AddServerDialog({ onDone }: { onDone: () => void }) {
               panel and Backuply, installs the agent as a systemd service and enrolls it. Re-running with a new command
               repairs or upgrades the agent on the same server.
             </p>
-            <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer">Uninstall command</summary>
-              <div className="mt-2">
-                <CopyCommand command={install.uninstall_command} label="Uninstall" />
-              </div>
-            </details>
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Uninstall the agent</p>
+              <CopyCommand command={install.local_uninstall_command} label="On the server, no network needed" />
+              <CopyCommand command={install.uninstall_command} label="Or via the hub" />
+            </div>
             <div className="flex justify-end gap-2 pt-1">
               <Button onClick={() => close(false)}>Done</Button>
             </div>
