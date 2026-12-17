@@ -29,6 +29,7 @@ import { StatusPill } from '@/components/status-pill';
 import { CommandDialog } from '@/components/command-dialog';
 import { JobDialog, type JobDialogMode } from '@/components/job-dialog';
 import { AddDestinationDialog } from '@/components/add-destination-dialog';
+import { queuePendingDownload } from '@/components/download-watcher';
 import { MonitoringTab } from '@/components/monitoring-tab';
 import { BundleDialog, ConfirmActionDialog } from '@/components/server-actions';
 import { CopyCommand } from '@/components/install-command';
@@ -191,7 +192,7 @@ function BackupsTab({
                               onClick={() => onDownload(r.user, r.filename)}
                               disabled={!server.last_seen_at || !!downloading}
                             >
-                              {downloading === r.filename ? 'Preparing…' : 'Download'}
+                              {downloading === r.filename ? 'Queuing…' : 'Download'}
                             </Button>
                           )}
                         </div>
@@ -834,30 +835,15 @@ export function ServerDetail({ id }: { id: string }) {
     setDownloading(filename);
     try {
       const res = await api.createCommand(s.id, { type: 'download_backup', user, filename, server_id: '-1' });
-      const id = res.command.id;
-      const deadline = Date.now() + 240000;
-      for (;;) {
-        const list = await api.commands(s.id);
-        const c = list.commands.find((x) => x.id === id);
-        if (c && ['succeeded', 'failed', 'rejected', 'cancelled', 'expired'].includes(c.status)) {
-          if (c.status === 'succeeded') {
-            window.location.assign(`/api/v1/downloads/${id}`);
-          } else {
-            toast.error(c.error || `Download ${c.status}`);
-          }
-          break;
-        }
-        if (Date.now() > deadline) {
-          toast.error('Download is still running — follow it on the Commands tab.');
-          break;
-        }
-        await new Promise((r) => setTimeout(r, 2500));
-      }
-      setDownloading(null);
+      queuePendingDownload({ id: res.command.id, serverId: s.id, serverName: s.name, filename });
+      toast.success('Download queued in the background', {
+        description: `You can leave this page — we'll notify you when ${filename} is ready.`,
+      });
       void qc.invalidateQueries({ queryKey: ['commands'] });
     } catch (e) {
-      setDownloading(null);
       toast.error(e instanceof ApiError ? e.message : 'Could not start the download');
+    } finally {
+      setDownloading(null);
     }
   };
 

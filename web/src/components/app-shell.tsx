@@ -1,4 +1,5 @@
 'use client';
+import { DownloadWatcher } from '@/components/download-watcher';
 
 import * as React from 'react';
 import Link from 'next/link';
@@ -382,6 +383,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="mx-auto w-full min-w-0 max-w-[1440px] flex-1 p-4 sm:p-6">{children}</main>
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
+      <DownloadWatcher />
     </div>
   );
 }
