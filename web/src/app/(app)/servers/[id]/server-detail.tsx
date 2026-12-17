@@ -34,9 +34,9 @@ import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, LoadingBlock, Notice } from '@/components/ui/feedback';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
-import type { Command, InstallCommand, Server } from '@/lib/types';
+import type { BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'jobs', 'inventory', 'tasks', 'runs', 'settings', 'commands'] as const;
+const TABS = ['overview', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
 
 // Human labels for the Backuply settings reported by the agent (act=settings /
 // act=email). Keys are the Backuply field names; secrets are never collected.
@@ -69,6 +69,83 @@ type Tab = (typeof TABS)[number];
 
 function taskWhen(v: string): string {
   return /^\d{4}-\d{2}-\d{2}T/.test(v) ? fmtDate(v) : v;
+}
+
+function LogsPanel({ logs, serverName, lastSeen }: { logs: BackuplyLogFile[]; serverName: string; lastSeen: string | null }) {
+  const [query, setQuery] = React.useState('');
+  const q = query.trim().toLowerCase();
+  if (!lastSeen) {
+    return (
+      <Card>
+        <CardContent className="p-4">
+          <EmptyState title="Waiting for the agent" description="Logs appear after the first sync." />
+        </CardContent>
+      </Card>
+    );
+  }
+  if (logs.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-4">
+          <EmptyState title="No log files reported" description="Backuply has no readable *.log files in its log directory yet." />
+        </CardContent>
+      </Card>
+    );
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Backuply logs</CardTitle>
+        <CardDescription>
+          Tails of the files in Backuply&apos;s log directory (error, backup, restore, download, sync, task DB). Bounded to the
+          last 200 lines / 16 KiB per file and refreshed with the server status.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <Input placeholder="Search log text…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search logs" />
+        {logs.map((f) => {
+          const lines = f.tail.split('\n');
+          const shown = q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
+          const download = () => {
+            const url = URL.createObjectURL(new Blob([f.tail], { type: 'text/plain' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${serverName}-${f.name}`;
+            a.click();
+            URL.revokeObjectURL(url);
+          };
+          return (
+            <details key={f.name} open className="rounded-[8px] border border-border">
+              <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                <span className="font-mono font-medium">{f.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  {fmtBytes(f.size)}
+                  {f.modified ? ` · ${fmtDate(f.modified)}` : ''}
+                  {f.truncated ? ' · tail (truncated)' : ''}
+                  {q ? ` · ${shown.length} of ${lines.length} lines match` : ` · ${lines.length} lines`}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  className="ml-auto"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    download();
+                  }}
+                >
+                  Download
+                </Button>
+              </summary>
+              <pre className="max-h-80 overflow-auto border-t border-border bg-background p-3 font-mono text-[11px] whitespace-pre-wrap break-words">
+                {shown.length ? shown.join('\n') : '(no matching lines)'}
+              </pre>
+            </details>
+          );
+        })}
+      </CardContent>
+    </Card>
+  );
 }
 
 function Pre({ text }: { text: string }) {
@@ -409,6 +486,8 @@ export function ServerDetail({ id }: { id: string }) {
                 ? `Inventory (${s.accounts.length})`
                 : t === 'tasks'
                   ? `Tasks (${s.tasks_total || s.tasks.length})`
+                : t === 'logs'
+                  ? 'Logs'
                   : t === 'runs'
                     ? 'Runs'
                     : t === 'settings'
@@ -929,6 +1008,8 @@ export function ServerDetail({ id }: { id: string }) {
           </CardContent>
         </Card>
       )}
+
+      {tab === 'logs' && <LogsPanel logs={s.logs} serverName={s.name} lastSeen={s.last_seen_at} />}
 
       {tab === 'settings' && (
         <Card>

@@ -119,6 +119,7 @@ export interface Server {
   settings: Record<string, string | number | boolean | null>;
   tasks: BackuplyTask[];
   tasks_total: number;
+  logs: BackuplyLogFile[];
   disk: DiskUsage[];
   accounts: InventoryAccount[];
   destinations: InventoryDestination[];
@@ -141,6 +142,14 @@ export interface ServerInput {
   panel?: string;
   tags?: string[];
   notes?: string;
+}
+
+export interface BackuplyLogFile {
+  name: string;
+  size: number;
+  modified?: string;
+  tail: string;
+  truncated?: boolean;
 }
 
 export interface BackuplyTask {

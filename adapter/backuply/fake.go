@@ -68,6 +68,9 @@ func (f *Fake) CollectState(ctx context.Context) (proto.Report, error) {
 		Tasks: []proto.Task{
 			{ActID: "1201", User: "demo", DisplayUser: "demo", Action: "creating_backup_demo", ActionTxt: "Creating Backup", Status: "100", StatusTxt: "Completed", Progress: "100", Started: "2026-12-16T01:00:00Z", Ended: "2026-12-16T01:02:00Z", Logs: "Backup completed"},
 		},
+		Logs: []proto.LogFile{
+			{Name: "error_log.log", Size: 48, Modified: "2026-12-16T01:00:00Z", Tail: "no errors\n"},
+		},
 		BackupRuns: append([]proto.BackupRun(nil), f.Runs...),
 		Errors:     append([]proto.LogError(nil), f.Errors...),
 		Accounts: []proto.Account{

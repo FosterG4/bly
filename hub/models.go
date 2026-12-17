@@ -47,6 +47,7 @@ type Server struct {
 	Settings          map[string]any   `json:"settings"`
 	Tasks             []map[string]any `json:"tasks"`
 	TasksTotal        int              `json:"tasks_total"`
+	Logs              []map[string]any `json:"logs"`
 	Jobs              []map[string]any `json:"jobs"`
 	BackupStatusRaw   string           `json:"backup_status_raw"`
 	TaskDBRaw         string           `json:"task_db_raw"`

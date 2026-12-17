@@ -51,6 +51,10 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 		rep.Tasks = []proto.Task{}
 	}
 	tasksJSON, _ := json.Marshal(rep.Tasks)
+	if rep.Logs == nil {
+		rep.Logs = []proto.LogFile{}
+	}
+	logsJSON, _ := json.Marshal(rep.Logs)
 	if rep.Disk == nil {
 		diskJSON = []byte("[]")
 	}
@@ -113,6 +117,7 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 			settings = $28,
 			tasks = $29,
 			tasks_total = $30,
+			logs = $31,
 			updated_at = now()
 		WHERE id = $1`,
 		serverID, rep.Inventory.Hostname, now, agentVersion, rep.Adapter.Version, rep.Adapter.Mode,
@@ -121,7 +126,7 @@ func (st *Store) IngestReport(ctx context.Context, serverID, agentVersion string
 		rep.Inventory.License.Type, rep.Inventory.License.Status, rep.Inventory.License.LicensedTo, rep.Inventory.License.ValidTill,
 		rep.Inventory.BackupDataPath, diskJSON, jobsJSON, rep.BackupStatusRaw, rep.TaskDBRaw,
 		resticJSON, errsJSON, warnsJSON, accountsJSON, destinationsJSON, restorePointsJSON, settingsJSON,
-		tasksJSON, rep.TasksTotal,
+		tasksJSON, rep.TasksTotal, logsJSON,
 	)
 	if err != nil {
 		return fmt.Errorf("update server state: %w", err)

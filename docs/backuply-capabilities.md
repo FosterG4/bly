@@ -102,7 +102,7 @@ Details from per-command `-h` (verified flags):
 | Retry task | re-run action | depends on run-now/backup verbs |
 | Account Filters | `add_account_filters` (add or edit per help), read via `act=backup` → `account_filters` | 📄 add/edit not executed; delete ❓ no CLI action listed |
 | Settings (general + end-user backup settings) | `act=settings`, `act=email` (read without params; write with `editsettings=1` / `editemailsettings=1`) | ✅ read (Settings tab); ❌ write rejected by Backuply 1.3.8 validation — reported, not faked |
-| Logs (error/backup/restore/download/sync) | files in `/var/backuply/logs` | ✅ directory read; per-type log names beyond observed set ❓ (appear when used) |
+| Logs (error/backup/restore/download/sync) | files in `/var/backuply/logs` | ✅ agent reads tails of regular `*.log` files (allowlisted names, no symlinks, max 10 files × last 16 KiB / 200 lines); hub stores them; **Logs tab** with search + download. Observed files: `admin_backup.log, admin_enduser_backup.log, error_log.log, task_db.log, install_packages.log, cache_clean.log, signing.log`; restore/download/sync log names appear after those actions run |
 | Add server + install command | GBackup side: hub `/install.sh`, one-time token, agent package as systemd unit; detect panel/OS and Backuply version | **new GBackup component** — install method for missing Backuply still to capture from official install docs |
 
 ## 5. Gaps to resolve before/while building (spec §7.4: report, don't fake)

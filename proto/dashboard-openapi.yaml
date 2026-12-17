@@ -423,6 +423,7 @@ components:
         settings: { type: object, additionalProperties: true, description: allowlisted Backuply settings from act=settings/act=email, secrets removed }
         tasks: { type: array, items: { type: object, additionalProperties: true }, description: Backuply tasks from act=tasks (newest 50, logs truncated) }
         tasks_total: { type: integer, description: total tasks reported by Backuply (num_res) }
+        logs: { type: array, items: { type: object, additionalProperties: true }, description: bounded tails of Backuply log files from the log directory (regular *.log only) }
         backuply_version: { type: string }
         panel: { type: string }
         panel_version: { type: string }

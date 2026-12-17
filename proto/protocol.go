@@ -129,6 +129,15 @@ type LogError struct {
 	At     *time.Time `json:"at,omitempty"`
 }
 
+// LogFile is the bounded tail of one file from Backuply's log directory.
+type LogFile struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Modified  string `json:"modified,omitempty"`
+	Tail      string `json:"tail"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
 type ResticSummary struct {
 	Snapshots   int        `json:"snapshots"`
 	LastCheckAt *time.Time `json:"last_check_at,omitempty"`
@@ -201,6 +210,7 @@ type Report struct {
 	RestorePoints   []RestorePoint `json:"restore_points,omitempty"`
 	Tasks           []Task         `json:"tasks,omitempty"`
 	TasksTotal      int            `json:"tasks_total,omitempty"`
+	Logs            []LogFile      `json:"logs,omitempty"`
 	Jobs            []ActualJob    `json:"jobs,omitempty"`
 	BackupRuns      []BackupRun    `json:"backup_runs,omitempty"`
 	BackupStatusRaw string         `json:"backup_status_raw,omitempty"`

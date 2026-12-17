@@ -228,6 +228,14 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 		warn("backuply tasks read failed: %v", err)
 	}
 
+	// Backuply log tails (regular *.log files directly in the log dir only;
+	// names allowlisted, symlinks refused, last 16 KiB / 200 lines per file).
+	if logs, err := r.collectLogs(ctx); err == nil {
+		rep.Logs = logs
+	} else if !os.IsNotExist(err) {
+		warn("backuply log read failed: %v", err)
+	}
+
 	// Errors from logs.
 	for _, src := range []string{"error_log.log", "admin_backup.log", "admin_enduser_backup.log"} {
 		path := filepath.Join(r.opts.LogDir, src)
