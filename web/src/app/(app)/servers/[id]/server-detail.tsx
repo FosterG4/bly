@@ -36,7 +36,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import type { BackuplyLogFile, Command, InstallCommand, Server } from '@/lib/types';
 
-const TABS = ['overview', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
+const TABS = ['overview', 'users', 'jobs', 'inventory', 'tasks', 'logs', 'runs', 'settings', 'commands'] as const;
 
 // Human labels for the Backuply settings reported by the agent (act=settings /
 // act=email). Keys are the Backuply field names; secrets are never collected.
@@ -69,6 +69,149 @@ type Tab = (typeof TABS)[number];
 
 function taskWhen(v: string): string {
   return /^\d{4}-\d{2}-\d{2}T/.test(v) ? fmtDate(v) : v;
+}
+
+function UsersTab({ server, canWrite, onViewBackups }: { server: Server; canWrite: boolean; onViewBackups: () => void }) {
+  const qc = useQueryClient();
+  const [query, setQuery] = React.useState('');
+  const [selected, setSelected] = React.useState<string[]>([]);
+  const q = query.trim().toLowerCase();
+  const accounts = server.accounts.filter((a) => !q || a.username.toLowerCase().includes(q));
+  const lastBackup = React.useMemo(() => {
+    const m = new Map<string, string>();
+    for (const rp of server.restore_points) {
+      const d = rp.date ?? '';
+      if (d && d > (m.get(rp.user) ?? '')) m.set(rp.user, d);
+    }
+    return m;
+  }, [server.restore_points]);
+
+  const backupMut = useMutation({
+    mutationFn: async (users: string[]) => {
+      for (const u of users) await api.createCommand(server.id, { type: 'backup_now', user: u });
+      return users.length;
+    },
+    onSuccess: (n) => {
+      toast.success(`Queued backup_now for ${n} user${n === 1 ? '' : 's'}`);
+      setSelected([]);
+      void qc.invalidateQueries({ queryKey: ['server', server.id] });
+      void qc.invalidateQueries({ queryKey: ['commands'] });
+    },
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not queue backup_now'),
+  });
+
+  if (server.accounts.length === 0) {
+    return (
+      <Card>
+        <CardContent className="p-4">
+          <EmptyState
+            title={server.last_seen_at ? 'No hosting accounts reported' : 'Waiting for the agent'}
+            description={
+              server.last_seen_at
+                ? 'Backuply returned no system accounts on this server.'
+                : 'Accounts appear after the first sync from the agent.'
+            }
+          />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const online = !!server.last_seen_at;
+  const disabled = !online || !canWrite || backupMut.isPending;
+  const toggle = (u: string) => setSelected((s) => (s.includes(u) ? s.filter((x) => x !== u) : [...s, u]));
+  const allChecked = accounts.length > 0 && accounts.every((a) => selected.includes(a.username));
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Users</CardTitle>
+        <CardDescription>
+          Accounts on this server from Backuply (<code>backuply --list_accounts --json</code>). Start a backup for one or many
+          users; Backuply runs them as tasks you can follow on the Tasks tab.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            placeholder="Search users…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label="Search users"
+            className="max-w-xs"
+          />
+          {canWrite && (
+            <Button size="sm" onClick={() => backupMut.mutate(selected)} disabled={disabled || selected.length === 0}>
+              {backupMut.isPending ? 'Queuing…' : `Backup selected (${selected.length})`}
+            </Button>
+          )}
+          {!online && <span className="text-xs text-muted-foreground">Server offline — actions are disabled until it reports again.</span>}
+          {online && !canWrite && <span className="text-xs text-muted-foreground">Viewer role: read-only.</span>}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                <th className="w-8 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all users"
+                    checked={allChecked}
+                    disabled={!canWrite}
+                    onChange={() => setSelected(allChecked ? [] : accounts.map((a) => a.username))}
+                  />
+                </th>
+                <th className="px-3 py-2 font-medium">User</th>
+                <th className="px-3 py-2 font-medium">Status</th>
+                <th className="px-3 py-2 font-medium">Backups</th>
+                <th className="px-3 py-2 font-medium">Last backup</th>
+                <th className="px-3 py-2 font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-3 py-6 text-center text-sm text-muted-foreground">
+                    No users match &ldquo;{query}&rdquo;.
+                  </td>
+                </tr>
+              ) : (
+                accounts.map((a) => (
+                  <tr key={a.username} className="border-b border-border last:border-0">
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${a.username}`}
+                        checked={selected.includes(a.username)}
+                        disabled={!canWrite}
+                        onChange={() => toggle(a.username)}
+                      />
+                    </td>
+                    <td className="px-3 py-2 font-medium">{a.username}</td>
+                    <td className="px-3 py-2">
+                      <Badge tone={/active/i.test(a.status ?? '') ? 'ok' : 'muted'}>{a.status || 'unknown'}</Badge>
+                    </td>
+                    <td className="px-3 py-2 tabular">{a.backups_count}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[12px]">{lastBackup.get(a.username) || '—'}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" onClick={() => backupMut.mutate([a.username])} disabled={disabled}>
+                          Backup now
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={onViewBackups}>
+                          View backups
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 function LogsPanel({ logs, serverName, lastSeen }: { logs: BackuplyLogFile[]; serverName: string; lastSeen: string | null }) {
@@ -295,6 +438,7 @@ export function ServerDetail({ id }: { id: string }) {
   const [tab, setTab] = React.useState<Tab>('overview');
   const [cmdDialog, setCmdDialog] = React.useState(false);
   const [cmdDefaultType, setCmdDefaultType] = React.useState<string | undefined>(undefined);
+  const [cmdDefaultUser, setCmdDefaultUser] = React.useState<string | undefined>(undefined);
   const [bundleDialog, setBundleDialog] = React.useState(false);
   const [editDialog, setEditDialog] = React.useState(false);
   const [deleteDialog, setDeleteDialog] = React.useState(false);
@@ -358,8 +502,9 @@ export function ServerDetail({ id }: { id: string }) {
     onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not generate install command'),
   });
 
-  const openCommand = (type: string) => {
+  const openCommand = (type: string, user?: string) => {
     setCmdDefaultType(type);
+    setCmdDefaultUser(user);
     setCmdDialog(true);
   };
 
@@ -480,8 +625,10 @@ export function ServerDetail({ id }: { id: string }) {
               tab === t ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
-            {t === 'jobs'
-              ? 'Jobs'
+            {t === 'users'
+                ? `Users (${s.accounts.length})`
+                : t === 'jobs'
+                  ? 'Jobs'
               : t === 'inventory'
                 ? `Inventory (${s.accounts.length})`
                 : t === 'tasks'
@@ -720,6 +867,8 @@ export function ServerDetail({ id }: { id: string }) {
           </div>
         </>
       )}
+
+      {tab === 'users' && <UsersTab server={s} canWrite={canOperate} onViewBackups={() => setTab('inventory')} />}
 
       {tab === 'jobs' && (
         <Card>
@@ -1191,7 +1340,7 @@ export function ServerDetail({ id }: { id: string }) {
         </DialogContent>
       </Dialog>
 
-      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} />
+      <CommandDialog open={cmdDialog} onOpenChange={setCmdDialog} serverId={s.id} serverName={s.name} defaultType={cmdDefaultType} defaultUser={cmdDefaultUser} />
       <BundleDialog open={bundleDialog} onOpenChange={setBundleDialog} server={s} />
       <EditServerDialog open={editDialog} onOpenChange={setEditDialog} server={s} groups={clientGroups} />
       <CommandOutputDialog command={selectedCommand} onClose={() => setSelectedCommand(null)} />
