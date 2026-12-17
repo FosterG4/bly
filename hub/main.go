@@ -35,6 +35,8 @@ type Hub struct {
 	limiter        *loginRateLimiter
 	webhookURL     string
 	alertSeen      map[string]Alert
+	alertLastSent  map[string]time.Time
+	alertRepeat    time.Duration
 	// One-command onboarding: base URL for install.sh (GBACKUP_INSTALL_BASE,
 	// defaults to hubURL), install-token lifetime and agent binary path.
 	installBaseURL  string
@@ -130,6 +132,8 @@ func main() {
 		limiter:        newLoginRateLimiter(),
 		webhookURL:     strings.TrimSpace(os.Getenv("GBACKUP_ALERT_WEBHOOK_URL")),
 		alertSeen:      map[string]Alert{},
+		alertLastSent:  map[string]time.Time{},
+		alertRepeat:    envDur("GBACKUP_ALERT_REPEAT_AFTER", 30*time.Minute),
 
 		installBaseURL:  strings.TrimSpace(os.Getenv("GBACKUP_INSTALL_BASE")),
 		agentBinaryPath: strings.TrimSpace(os.Getenv("GBACKUP_AGENT_BINARY")),
@@ -239,15 +243,21 @@ func (h *Hub) reconcileLoop(ctx context.Context) {
 // carry a Since timestamp (incident time) are keyed by it so the changing
 // "N ago" wording in the message does not re-notify on every tick.
 func alertKey(a Alert) string {
+	// Monitoring threshold alerts slide with time: key without Since so one
+	// problem is notified once when it starts (and once when it resolves),
+	// not once per sample.
+	if strings.HasPrefix(a.Kind, "monitor_") {
+		return a.ServerID + "|" + a.Kind
+	}
 	if a.Since != "" {
 		return a.ServerID + "|" + a.Kind + "|" + a.Since
 	}
 	return a.ServerID + "|" + a.Kind + "|" + a.Message
 }
 
-// notifyAlerts POSTs alerts that newly appeared since the last check and
-// alerts that resolved since then to GBACKUP_ALERT_WEBHOOK_URL. One
-// notification on open, one on resolve.
+// notifyAlerts POSTs alerts that newly appeared since the last check, alerts
+// that resolved since then, and repeats unacknowledged critical (level=error)
+// alerts every alertRepeat (default 30 minutes) until acknowledged.
 func (h *Hub) notifyAlerts(ctx context.Context) {
 	if h.webhookURL == "" {
 		return
@@ -257,13 +267,38 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 		log.Printf("[hub] alerts: %v", err)
 		return
 	}
+	if h.alertLastSent == nil {
+		h.alertLastSent = map[string]time.Time{}
+	}
+	// Acknowledged open incidents do not repeat.
+	acked := map[string]bool{}
+	if rows, err := h.store.pool.Query(ctx, `SELECT server_id::text, kind, service FROM incidents WHERE ended_at IS NULL AND acknowledged_at IS NOT NULL`); err == nil {
+		for rows.Next() {
+			var sid, kind, svc string
+			if rows.Scan(&sid, &kind, &svc) == nil {
+				k := "incident:" + kind
+				if svc != "" {
+					k += ":" + svc
+				}
+				acked[sid+"|"+k] = true
+			}
+		}
+		rows.Close()
+	}
+	now := time.Now()
 	active := make(map[string]Alert, len(alerts))
-	var fresh []Alert
+	var fresh, repeated []Alert
 	for _, a := range alerts {
 		k := alertKey(a)
 		active[k] = a
 		if _, seen := h.alertSeen[k]; !seen {
 			fresh = append(fresh, a)
+			h.alertLastSent[k] = now
+		} else if a.Level == "error" && h.alertRepeat > 0 && !acked[a.ServerID+"|"+a.Kind] {
+			if last, ok := h.alertLastSent[k]; !ok || now.Sub(last) >= h.alertRepeat {
+				repeated = append(repeated, a)
+				h.alertLastSent[k] = now
+			}
 		}
 	}
 	var resolved []Alert
@@ -272,21 +307,22 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 			resolved = append(resolved, a)
 		}
 	}
-	h.alertSeen = active
-	if len(fresh) == 0 && len(resolved) == 0 {
-		return
-	}
-	// Sort resolved for deterministic payloads.
-	for i := 1; i < len(resolved); i++ {
-		for j := i; j > 0 && alertKey(resolved[j]) < alertKey(resolved[j-1]); j-- {
-			resolved[j], resolved[j-1] = resolved[j-1], resolved[j]
+	for k := range h.alertLastSent {
+		if _, ok := active[k]; !ok {
+			delete(h.alertLastSent, k)
 		}
+	}
+	h.alertSeen = active
+	if len(fresh) == 0 && len(resolved) == 0 && len(repeated) == 0 {
+		return
 	}
 	body, _ := json.Marshal(map[string]any{
 		"alert_count":    len(fresh),
 		"alerts":         fresh,
 		"resolved_count": len(resolved),
 		"resolved":       resolved,
+		"repeated_count": len(repeated),
+		"repeated":       repeated,
 		"sent_at":        time.Now().UTC().Format(time.RFC3339),
 	})
 	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -308,5 +344,5 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 		log.Printf("[hub] alert webhook returned %d", resp.StatusCode)
 		return
 	}
-	log.Printf("[hub] alert webhook sent %d new, %d resolved alert(s)", len(fresh), len(resolved))
+	log.Printf("[hub] alert webhook sent %d new, %d repeated, %d resolved alert(s)", len(fresh), len(repeated), len(resolved))
 }

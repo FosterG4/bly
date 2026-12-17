@@ -341,6 +341,7 @@ type svcRow struct {
 	restarts  int
 	lastCheck time.Time
 	state     string
+	window    []time.Time
 }
 
 // checkServices advances the 2-fail / 2-ok state machine for watched services.
@@ -363,14 +364,14 @@ func checkServices(ctx context.Context, pool *pgxpool.Pool, serverID string, sam
 		return nil
 	}
 	cur := map[string]svcRow{}
-	srows, err := pool.Query(ctx, `SELECT service, consecutive_fail, consecutive_ok, restarts, COALESCE(last_checked_at, to_timestamp(0)) FROM service_state WHERE server_id=$1`, serverID)
+	srows, err := pool.Query(ctx, `SELECT service, consecutive_fail, consecutive_ok, restarts, COALESCE(last_checked_at, to_timestamp(0)), state, restarts_window FROM service_state WHERE server_id=$1`, serverID)
 	if err != nil {
 		return err
 	}
 	for srows.Next() {
 		var svc string
 		var r svcRow
-		if err := srows.Scan(&svc, &r.fail, &r.ok, &r.restarts, &r.lastCheck); err != nil {
+		if err := srows.Scan(&svc, &r.fail, &r.ok, &r.restarts, &r.lastCheck, &r.state, &r.window); err != nil {
 			srows.Close()
 			return err
 		}
@@ -392,6 +393,13 @@ func checkServices(ctx context.Context, pool *pgxpool.Pool, serverID string, sam
 			continue // already counted this sample state
 		}
 		r.lastCheck = sampleAt
+		// A watched service that comes back after being down counts as a
+		// restart; 3 restarts in 10 minutes = flapping (its own incident).
+		wasDown := r.fail > 0 || r.state == "down"
+		r.window = pruneRestartWindow(r.window, sampleAt)
+		if st.Active && wasDown {
+			r.window = append(r.window, sampleAt.UTC())
+		}
 		if st.Active {
 			r.ok++
 			r.fail = 0
@@ -412,6 +420,19 @@ func checkServices(ctx context.Context, pool *pgxpool.Pool, serverID string, sam
 			serverID, svc, state, r.fail, r.ok, st.Restarts, st.Status+" "+st.SubState, sampleAt); err != nil {
 			return err
 		}
+		if _, err := pool.Exec(ctx, `UPDATE service_state SET restarts_window=$3 WHERE server_id=$1 AND service=$2`, serverID, svc, r.window); err != nil {
+			return err
+		}
+		if len(r.window) >= 3 {
+			reason := fmt.Sprintf("service %s restarted %d times in 10 minutes (flapping)", svc, len(r.window))
+			if err := ensureIncident(ctx, pool, serverID, "flapping", svc, "warn", reason, now); err != nil {
+				return err
+			}
+		} else {
+			if err := closeIncidentKind(ctx, pool, serverID, "flapping", svc, now); err != nil {
+				return err
+			}
+		}
 		if r.fail >= 2 {
 			reason := fmt.Sprintf("service %s is %s (%s) — %d failed checks", svc, st.Status, orNone(st.SubState), r.fail)
 			if err := ensureIncident(ctx, pool, serverID, "service_down", svc, "error", reason, now); err != nil {
@@ -425,6 +446,18 @@ func checkServices(ctx context.Context, pool *pgxpool.Pool, serverID string, sam
 		}
 	}
 	return nil
+}
+
+// pruneRestartWindow drops restart events older than 10 minutes.
+func pruneRestartWindow(events []time.Time, now time.Time) []time.Time {
+	cutoff := now.Add(-10 * time.Minute)
+	out := events[:0:0]
+	for _, t := range events {
+		if t.After(cutoff) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func orNone(s string) string {
