@@ -272,6 +272,17 @@ Two external reviews were merged; duplicates dropped and code facts checked. Eac
 - [done] Deployment details moved out of this file into gitignored `private/DEPLOYMENT.md`; names in this status file are placeholders.
 - [open — needs operator] Reconnect `<remote-destination>` via the dashboard OAuth flow (Google Drive, path `/backup/test1`), then verify job 1 → `-1`, job 2 → `1`, both enabled weekly Sunday 00:00 (`/etc/cron.d/backuply_admin_autobackups` 2 lines).
 
+## 9c. Goal B (Security hardening) — status 2026-12-18
+
+- [done] WHM session purge after every panel-bridge call (incl. failure paths); session URL/tokens never logged or stored in command args; live test_destination logged `PURGE ... gbackup-agent`.
+- [done] Backuply bridge version allowlist (`1.3.8`, `BACKUPLY_BRIDGE_VERSIONS` override); bridge fails closed before `whmapi1` on unknown versions; tests.
+- [done] Agent-offline reachability probe port configurable via `GBACKUP_OFFLINE_PROBE_PORT` (default 22, `0` disables probe); tests.
+- [done] Destructive commands expire after confirmation (`GBACKUP_DESTRUCTIVE_COMMAND_TTL`, default 5m; migration `0014` adds `confirmed_at`); agent persists seen command IDs (0600 file, 1h replay window) and rejects repeats; tests + e2e.
+- [done] Bootstrap agent tokens expire (`0015` adds `enroll_token_expires_at`, 1h default; legacy tokens expired); certificate rotation endpoint `POST /agent/v1/cert/rotate` + agent renewal within 30 days without reinstall; e2e rotates cert and proves old cert 401/new cert 200.
+- [done] TOTP 2FA for admins (`0016`; sealed secret under KEK; 6-digit RFC 6238 ±1 step; 8 one-time recovery codes hashed; login `totp_required` flow; setup/enable/disable endpoints; login + Settings UI). e2e proves wrong/missing/valid/recovery/reuse cases.
+- [not verified live on WHM] TOTP enrollment was verified via e2e (temp hub) and Settings card live; certificate rotation verified in e2e (not exercised against the production test agent); per-bridge HTTP mock tests are partial (parser/validation + purge tests plus e2e bridge use).
+- e2e: **225 PASS / 0 FAIL**; hub/web rebuilt; WHM agent updated.
+
 ## 10. Earlier hardening (still in place, summarised)
 
 - Dashboard auth/sessions/roles; CSRF/origin checks; security headers/CSP.
