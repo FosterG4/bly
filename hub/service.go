@@ -873,7 +873,7 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 			return Command{}, errBadRequest("validation", "disk_limit_percent must be 1-100")
 		}
 		code := strings.TrimSpace(in.AuthCode)
-		if len(code) > 512 || (code != "" && !hubAuthCodeRe.MatchString(code)) {
+		if len(code) > 4096 || (code != "" && !hubAuthCodeRe.MatchString(code)) {
 			return Command{}, errBadRequest("validation", "auth_code has an invalid format")
 		}
 		args["provider"] = provider

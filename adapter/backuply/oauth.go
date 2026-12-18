@@ -37,7 +37,7 @@ var metaRefreshURLRe = regexp.MustCompile(`(?i)url=([^"'>\s]+)`)
 
 var dropboxAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9_-]{4,512}$`)
 
-var brokerAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9._!*+/=~-]{8,4096}$`)
+var brokerAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9._!*+/=~-]{8,}$`)
 
 var dropboxAppKeyRe = regexp.MustCompile(`dropbox\.com/oauth2/authorize[^;]*?encodeURIComponent\("([A-Za-z0-9]{4,64})"\)`)
 
@@ -78,7 +78,7 @@ func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, d
 		// That URL embeds the *agent's* WHM session cpsess token, so the
 		// admin's browser gets a 401 security-token error. Replaying the same
 		// callback query under a fresh session from the agent completes the add.
-		if !brokerAuthCodeRe.MatchString(authCode) {
+		if len(authCode) > 4096 || !brokerAuthCodeRe.MatchString(authCode) {
 			return "", errors.New("backuply: authorization code has an invalid format")
 		}
 		p, err := r.openPanelBridge(ctx)
