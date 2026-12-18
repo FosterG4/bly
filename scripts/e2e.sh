@@ -266,6 +266,8 @@ is "drift refresh operator ok" "$(curl -sk -b "$W/ojar" -o /dev/null -w '%{http_
 is "drift reports schedule, exclude and retries" "$(q "select count(*) from job_drift where kind='spec_mismatch' and detail->>'diffs' like '%schedule%' and detail->>'diffs' like '%exclude_paths%' and detail->>'diffs' like '%max_retries%'")" 1
 is "api drift list has server name" "$(api $H/api/v1/drift | jget '"server_name" in d["drift"][0]')" True
 is "server detail combines tabs" "$(api $H/api/v1/servers/$S | jget 'all(k in d for k in ("server","desired","drift","runs","commands"))')" True
+is "dashboard view fast-polls agent" "$(api -o /dev/null $H/api/v1/servers/$S; curl -sk --cert b.crt --key b.key -d "$BODY" $H/agent/v1/sync | jget 'd["next_poll_seconds"]')" 3
+
 
 # ---- incidents API (Goal 3) ----
 q "insert into incidents(server_id,kind,service,severity,reason) values ('$S','service_down','httpd','error','e2e service down')" >/dev/null

@@ -125,12 +125,12 @@ func (h *Hub) handleAgentSync(w http.ResponseWriter, r *http.Request) {
 			ID:             srv.ID,
 			Name:           srv.Name,
 			BackupDataPath: srv.BackupDataPath,
-			PollSeconds:    h.pollSec,
+			PollSeconds:    h.nextPollSeconds(serverID),
 		},
 		HubPublicKey:    h.keys.PublicKeyBase64(),
 		DesiredJobs:     desiredJobs,
 		Commands:        cmds,
-		NextPollSeconds: h.pollSec,
+		NextPollSeconds: h.nextPollSeconds(serverID),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -306,4 +306,26 @@ func (h *Hub) handleAgentCommandResult(w http.ResponseWriter, r *http.Request) {
 		"type": cmdType, "status": res.Status, "exit_code": res.ExitCode,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// markFastPoll records that a dashboard client just viewed this server; the
+// agent is asked to poll every 3 s while the window stays active.
+func (h *Hub) markFastPoll(serverID string) {
+	if h.fastPoll == nil {
+		h.fastPoll = map[string]time.Time{}
+	}
+	h.fastMu.Lock()
+	h.fastPoll[serverID] = time.Now().UTC().Add(20 * time.Second)
+	h.fastMu.Unlock()
+}
+
+// nextPollSeconds returns the fast poll interval while a dashboard view is
+// active, otherwise the configured default.
+func (h *Hub) nextPollSeconds(serverID string) int {
+	h.fastMu.Lock()
+	defer h.fastMu.Unlock()
+	if until, ok := h.fastPoll[serverID]; ok && until.After(time.Now().UTC()) {
+		return 3
+	}
+	return h.pollSec
 }

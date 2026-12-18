@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,11 @@ type Hub struct {
 	alerts  AlertConfig
 	hubURL  string
 	pollSec int
+	// fastPoll tracks servers whose detail page is open in a dashboard: the
+	// agent is asked to sync every 3 s while the window is active so state
+	// changes (new destinations, tasks, runs) appear immediately.
+	fastMu   sync.Mutex
+	fastPoll map[string]time.Time
 	// commandTTL is how long a command may wait to be confirmed or delivered.
 	commandTTL     time.Duration
 	version        string
@@ -126,6 +132,7 @@ func main() {
 		alerts:         alerts,
 		hubURL:         publicURL,
 		pollSec:        max(envInt("GBACKUP_POLL_SECONDS", 60), 10),
+		fastPoll:       map[string]time.Time{},
 		version:        "1.1.0",
 		trustedNets:    parseTrustedProxies(os.Getenv("GBACKUP_TRUSTED_PROXIES")),
 		trustedOrigins: commaList(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),

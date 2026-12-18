@@ -602,6 +602,9 @@ func (h *Hub) apiGetServer(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
+	// Dashboard is viewing this server: ask the agent to poll fast (3 s) so
+	// state changes appear immediately.
+	h.markFastPoll(id)
 	now := time.Now().UTC()
 	srv.HeartbeatHealthy = srv.LastSeenAt != nil && now.Sub(*srv.LastSeenAt) < h.alerts.HeartbeatAfter
 	if srv.LastSeenAt != nil {

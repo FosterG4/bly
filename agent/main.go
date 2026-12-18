@@ -122,7 +122,9 @@ func runLoop(ctx context.Context, cfg *Config, client *HubClient, adapter backup
 		backoff = time.Second
 		next := poll
 		if resp != nil && resp.NextPollSeconds > 0 {
-			next = time.Duration(max(resp.NextPollSeconds, 10)) * time.Second
+			// The hub may ask for a fast poll (3 s) while a dashboard view is
+			// active; clamp to 2 s minimum so it cannot spin, 10 min maximum.
+			next = time.Duration(min(max(resp.NextPollSeconds, 2), 600)) * time.Second
 		}
 		select {
 		case <-ctx.Done():
