@@ -260,6 +260,10 @@ func (h *Hub) handleAgentCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, errors.New("command is no longer dispatched"))
 		return
 	}
+	if cmdType == "oauth_start" {
+		// Never persist a one-time OAuth authorization code after completion.
+		_, _ = h.store.pool.Exec(ctx, `UPDATE commands SET args = args - 'auth_code' WHERE id=$1`, cmdID)
+	}
 	if res.Run != nil {
 		details, _ := json.Marshal(res.Run.Details)
 		if len(details) == 0 || string(details) == "null" {

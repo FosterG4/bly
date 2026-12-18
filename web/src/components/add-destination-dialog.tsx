@@ -45,6 +45,7 @@ export function AddDestinationDialog({
   const [oauthBusy, setOauthBusy] = React.useState(false);
   const [dropboxUrl, setDropboxUrl] = React.useState('');
   const [authCode, setAuthCode] = React.useState('');
+  const [callbackText, setCallbackText] = React.useState('');
   const [error, setError] = React.useState('');
 
   React.useEffect(() => {
@@ -69,6 +70,7 @@ export function AddDestinationDialog({
       setOauthBusy(false);
       setDropboxUrl('');
       setAuthCode('');
+      setCallbackText('');
       setError('');
     }
   }, [open]);
@@ -235,6 +237,42 @@ export function AddDestinationDialog({
               <p className="text-xs text-muted-foreground">
                 Approve access in the new tab, then come back here — we check every few seconds and close this dialog when Backuply creates the destination (name <span className="font-mono">{name.trim()}</span>, folder <span className="font-mono">{path.trim()}</span>).
               </p>
+              <div className="space-y-2 rounded-[6px] border border-border p-3">
+                <p className="text-xs text-muted-foreground">
+                  <strong>Browser shows a WHM error (401 / &quot;Token Keamanan Tidak Valid&quot;) after approving?</strong> That is expected: Backuply redirects back through a one-time server session that only the agent holds. Copy the <strong>full URL</strong> from that error page&apos;s address bar, paste it below, and click Finish connection.
+                </p>
+                <div>
+                  <Label htmlFor="dest-callback-input">Callback URL (or authorization code)</Label>
+                  <Input
+                    id="dest-callback-input"
+                    value={callbackText}
+                    onChange={(e) => setCallbackText(e.target.value)}
+                    placeholder="https://…/cgi/backuply/index.php?act=add_backup_server&…_auth_code=…"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    onClick={() => {
+                      const txt = callbackText.trim();
+                      let code = txt;
+                      if (txt.includes('://')) {
+                        try {
+                          const u = new URL(txt);
+                          code = u.searchParams.get(`${type}_auth_code`) || u.searchParams.get('code') || '';
+                        } catch {
+                          code = '';
+                        }
+                      }
+                      if (!code) return setError('Copy the full URL from the browser address bar after approving (it must contain the auth code).');
+                      void startOAuth(code);
+                    }}
+                    disabled={oauthBusy}
+                  >
+                    {oauthBusy ? 'Connecting…' : 'Finish connection'}
+                  </Button>
+                </div>
+              </div>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => { setOauthUrl(''); onOpenChange(false); }}>Cancel</Button>
                 <Button

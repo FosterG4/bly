@@ -37,6 +37,8 @@ var metaRefreshURLRe = regexp.MustCompile(`(?i)url=([^"'>\s]+)`)
 
 var dropboxAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9_-]{4,512}$`)
 
+var brokerAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9._!*+/=~-]{8,4096}$`)
+
 var dropboxAppKeyRe = regexp.MustCompile(`dropbox\.com/oauth2/authorize[^;]*?encodeURIComponent\("([A-Za-z0-9]{4,64})"\)`)
 
 // StartOAuth begins the Backuply cloud connection flow and returns the
@@ -68,6 +70,56 @@ func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, d
 		return "", err
 	}
 	defer p.Close()
+
+	if (provider == "gdrive" || provider == "onedrive") && authCode != "" {
+		// Broker callback replay: after the provider consent, Softaculous
+		// redirects the admin's browser to the panel callback URL
+		// (act=add_backup_server&addbackuploc=1&...&<provider>_auth_code=...).
+		// That URL embeds the *agent's* WHM session cpsess token, so the
+		// admin's browser gets a 401 security-token error. Replaying the same
+		// callback query under a fresh session from the agent completes the add.
+		if !brokerAuthCodeRe.MatchString(authCode) {
+			return "", errors.New("backuply: authorization code has an invalid format")
+		}
+		p, err := r.openPanelBridge(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer p.Close()
+		q := url.Values{}
+		q.Set("act", "add_backup_server")
+		q.Set("addbackuploc", "1")
+		q.Set("backup_loc", backupLocation)
+		q.Set("csrf_token", "1")
+		q.Set("custom_disk_limit_percent", "")
+		q.Set("disk_limit_percent", diskLimit)
+		q.Set("error", "")
+		q.Set("location_name", name)
+		q.Set(provider+"_auth_code", authCode)
+		q.Set("protocol", provider)
+		body, status, err := p.get(ctx, q.Encode())
+		if err != nil {
+			return "", fmt.Errorf("backuply: complete cloud authorization: %w", err)
+		}
+		if status != http.StatusOK && status != http.StatusFound && status != http.StatusSeeOther {
+			return "", fmt.Errorf("backuply: complete cloud authorization returned HTTP %d", status)
+		}
+		if page, _, gerr := p.get(ctx, "act=backup_servers"); gerr == nil {
+			if list, ok := parseBackupServersPage(page); ok {
+				for _, raw := range list {
+					var d struct {
+						Name string `json:"name"`
+						Type string `json:"type"`
+					}
+					if json.Unmarshal(raw, &d) == nil && d.Name == name && d.Type == provider {
+						return "connected: Backup Server has been added successfully.", nil
+					}
+				}
+				return "", fmt.Errorf("backuply: complete cloud authorization failed: %s", panelBodyError(body))
+			}
+		}
+		return "", errors.New("backuply: complete cloud authorization could not be confirmed")
+	}
 
 	if provider == "dropbox" {
 		// Dropbox in Backuply 1.3.8 is a two-step manual-code flow: open
@@ -168,6 +220,22 @@ func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, d
 		return "", errors.New("backuply: unexpected authorization URL host from Backuply")
 	}
 	return authURL, nil
+}
+
+// panelBodyError extracts a readable error from a Backuply panel response
+// body (JSON error field or stripped HTML).
+func panelBodyError(body []byte) string {
+	var res struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(body, &res) == nil && len(res.Error) > 0 && string(res.Error) != "null" && string(res.Error) != "[]" {
+		return truncate(plainPanelError(string(res.Error)), 300)
+	}
+	msg := truncate(plainPanelError(string(body)), 300)
+	if msg == "" {
+		msg = "no details returned by Backuply"
+	}
+	return msg
 }
 
 // dropboxAuthorizeURL reads the Dropbox app key that Backuply renders into the

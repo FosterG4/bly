@@ -1269,8 +1269,16 @@ func hideOAuthOutputs(cmds []Command, admin bool) {
 		return
 	}
 	for i := range cmds {
-		if cmds[i].Type == "oauth_start" && strings.Contains(cmds[i].Output, "http") {
+		if cmds[i].Type != "oauth_start" {
+			continue
+		}
+		if strings.Contains(cmds[i].Output, "http") || strings.Contains(cmds[i].Output, "authorize:") {
 			cmds[i].Output = "(hidden — visible to admins only)"
+		}
+		if cmds[i].Args != nil {
+			if _, has := cmds[i].Args["auth_code"]; has {
+				cmds[i].Args["auth_code"] = "(hidden)"
+			}
 		}
 	}
 }
