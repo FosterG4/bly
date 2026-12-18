@@ -292,6 +292,13 @@ Two external reviews were merged; duplicates dropped and code facts checked. Eac
 - [not built yet] Services tab log viewer with last 50 lines; global threshold editor (per-server thresholds editor exists in Monitoring tab).
 - Goal C skipped at operator request.
 
+## 9e. Goal D — completed items 2026-12-18
+
+- [done] Services tab log viewer: read-only `service_logs` command (allowlisted service, `journalctl -u <svc> -n 50 --no-pager --no-hostname`), Services tab **Logs** button + last-50-lines panel; live on test server returned 18 lines for httpd. Command added to proto whitelist, hub validation, agent executor, command dialog, OpenAPI, operator allowlist.
+- [done] Global threshold editor: migration `0017_global_alert_settings.sql`, `GET/PUT /api/v1/alert-settings` (admin edit, audit `global_alert_settings_update`), computeMonitorAlerts uses global base + per-server overrides; Settings → **Global alert thresholds** card with reset-to-defaults; live GET/PUT and UI card verified.
+- [done] Auto-restart live proof: enabled per-service for httpd on the test host, stopped httpd; incident opened, hub queued allowlisted `restart_service` (`requested_by=auto-restart`), agent executed it (`succeeded`), httpd active, incident resolved; auto-restart and watched list restored to defaults (auto off). 3-try-in-10-min stop+alert path remains covered only by code inspection, not a live failure-path test.
+- e2e: **225 PASS / 0 FAIL**; hub/web rebuilt; WHM agent updated.
+
 ## 10. Earlier hardening (still in place, summarised)
 
 - Dashboard auth/sessions/roles; CSRF/origin checks; security headers/CSP.
