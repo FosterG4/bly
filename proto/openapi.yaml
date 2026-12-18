@@ -220,7 +220,7 @@ components:
         server_id: { type: string }
         type:
           type: string
-          enum: [apply_template, backup_now, enable_job, disable_job, delete_job, run_job, save_job, restart_service, refresh_license, update, settings_update, collect_state, restore_check, restore, download_backup, test_destination, delete_destination, add_destination]
+          enum: [apply_template, backup_now, enable_job, disable_job, delete_job, run_job, save_job, restart_service, refresh_license, update, settings_update, collect_state, restore_check, restore, download_backup, test_destination, delete_destination, add_destination, oauth_start]
         args:
           type: object
           description: Exact JSON bytes covered by the signature (compact).
