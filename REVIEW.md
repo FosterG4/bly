@@ -283,6 +283,15 @@ Two external reviews were merged; duplicates dropped and code facts checked. Eac
 - [not verified live on WHM] TOTP enrollment was verified via e2e (temp hub) and Settings card live; certificate rotation verified in e2e (not exercised against the production test agent); per-bridge HTTP mock tests are partial (parser/validation + purge tests plus e2e bridge use).
 - e2e: **225 PASS / 0 FAIL**; hub/web rebuilt; WHM agent updated.
 
+## 9d. Goal D (Alerts and service health) — progress 2026-12-18
+
+- [done] Telegram + SMTP email channels added beside webhook (`GBACKUP_ALERT_TELEGRAM_*`, `GBACKUP_ALERT_EMAIL_TO`, `GBACKUP_ALERT_SMTP_*`), same open/resolve/repeat pipeline, message includes server/service/reason/time and dashboard link. Unit tests `hub/notify_test.go`.
+- [done] **Live proof on the test server (2026-12-18 UTC)**: stopped `httpd` 16:55:31 → incident open 16:56:06 → webhook + Telegram open alert at 16:56:16 (**45 s after stop**); started `httpd` → resolve alert (webhook + Telegram + **email** received by local SMTP sink) at 16:57:16. Second stop with `GBACKUP_ALERT_REPEAT_AFTER=10s`: fresh 16:58:59, **repeat** alert 16:59:29 (`repeated_count:1`); resolve 17:00:59. Test receiver/env removed afterwards; hub healthy, `httpd` active, baseline destinations/jobs intact.
+- [done] Health URL: `GET /healthz` proxied by Caddy at `https://dashboard.gdev.site/healthz` (verified returns `{"ok":true,...}`) and documented in README with external uptime checker instructions.
+- [existing, not re-verified live] Auto-restart code: off by default per service, max 3 tries/10 min, allowlisted `restart_service`, audited; needs a dedicated test for the 3-try stop + alert path.
+- [not built yet] Services tab log viewer with last 50 lines; global threshold editor (per-server thresholds editor exists in Monitoring tab).
+- Goal C skipped at operator request.
+
 ## 10. Earlier hardening (still in place, summarised)
 
 - Dashboard auth/sessions/roles; CSRF/origin checks; security headers/CSP.
