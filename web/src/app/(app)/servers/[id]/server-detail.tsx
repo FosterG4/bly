@@ -879,6 +879,10 @@ export function ServerDetail({ id }: { id: string }) {
   }
   const d = detail.data!;
   const s = d.server;
+  // Backuply's Backup Servers page lists only remote servers; the built-in Local
+  // storage (id -1) is implicit and only selectable in jobs, so keep it out of
+  // this card to match WHM 1:1. JobDialog still receives the full list.
+  const remoteDestinations = s.destinations.filter((dest) => dest.id !== '-1');
   const clientGroups = (groups.data?.groups ?? []).filter((g) => g.client_id === s.client_id);
 
   return (
@@ -1367,7 +1371,7 @@ export function ServerDetail({ id }: { id: string }) {
           <Card>
             <CardHeader>
               <CardTitle>Destinations</CardTitle>
-              <CardDescription>Backuply destinations: local path and remote servers (credentials are never collected)</CardDescription>
+              <CardDescription>Remote Backuply backup servers — same list as Backuply&apos;s Backup Servers page (built-in Local storage is not a server; credentials are never collected)</CardDescription>
               {isAdmin && (
                 <Button size="sm" variant="outline" className="ml-auto" onClick={() => setAddDestOpen(true)}>
                   Add backup server
@@ -1375,8 +1379,8 @@ export function ServerDetail({ id }: { id: string }) {
               )}
             </CardHeader>
             <CardContent className="p-0">
-              {s.destinations.length === 0 ? (
-                <EmptyState title="No destinations reported" description="Destinations come from the Backuply job API and local job paths." />
+              {remoteDestinations.length === 0 ? (
+                <EmptyState title="No remote backup servers" description="No remote destinations are configured in Backuply yet. Use Add backup server to connect one." />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -1390,12 +1394,12 @@ export function ServerDetail({ id }: { id: string }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {s.destinations.map((dst) => (
+                      {remoteDestinations.map((dst) => (
                         <tr key={`${dst.id}-${dst.location ?? dst.name}`} className="border-b border-border last:border-0">
                           <td className="px-4 py-2 font-medium">{dst.name}</td>
                           <td className="px-3 py-2"><Badge tone="muted">{dst.type || 'unknown'}</Badge></td>
                           <td className="px-3 py-2 font-mono text-xs">{dst.location || '—'}</td>
-                          <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{dst.id === '-1' ? 'local' : dst.id}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{dst.id}</td>
                           <td className="px-3 py-2">
                             {dst.id !== '-1' && isAdmin ? (
                               <div className="flex items-center gap-1.5">
