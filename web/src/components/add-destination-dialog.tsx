@@ -13,6 +13,73 @@ const DEFAULT_PORTS: Record<string, string> = { ftp: '21', sftp: '22', ssh: '22'
 const CLOUD_LABEL: Record<string, string> = { gdrive: 'Google Drive', dropbox: 'Dropbox', onedrive: 'OneDrive' };
 const isCloudType = (t: string) => t in CLOUD_LABEL;
 
+const PROTOCOL_HELP: Record<string, { title: string; steps: string[] }> = {
+  ftp: {
+    title: 'FTP backup server',
+    steps: [
+      'Enter the FTP server hostname (or IP) and port — usually 21.',
+      'Enter the FTP username and its password.',
+      'Set the folder where archives will be stored (must exist and be writable).',
+      'Click Add backup server. The connection is checked by Backuply before saving; credentials are stored write-only.',
+    ],
+  },
+  sftp: {
+    title: 'SFTP backup server',
+    steps: [
+      'Enter the SSH/SFTP hostname (or IP) and port — usually 22.',
+      'Enter the SSH username. Authentication: Password or SSH private key.',
+      'For a key, paste the PEM/OpenSSH private key (write-only) and its passphrase if it has one.',
+      'Set the remote folder for archives, then click Add backup server.',
+    ],
+  },
+  ssh: {
+    title: 'SSH (SFTP) backup server',
+    steps: [
+      'Uses SSH for transport with Backuply\'s SSH/SFTP handler. Enter the host and SSH port (22).',
+      'Enter the SSH username, then choose Password or SSH private key (paste key PEM/OpenSSH + optional passphrase).',
+      'The SSH account must be allowed to log in and write to the backup folder.',
+      'Set the remote folder, then click Add backup server — Backuply verifies the connection.',
+    ],
+  },
+  softaws: {
+    title: 'Amazon S3 / S3-compatible backup server',
+    steps: [
+      'Enter the AWS region (e.g. us-east-1) and the exact existing bucket name.',
+      'For non-AWS storage (MinIO, Wasabi, Cloudflare R2, Backblaze B2, etc.) set Custom endpoint to its S3 URL; leave empty for AWS.',
+      'Enter the access key and secret key with read/write access to the bucket (stored write-only).',
+      'Set the folder prefix for archives, then click Add S3 backup server.',
+    ],
+  },
+  gdrive: {
+    title: 'Google Drive — connect with OAuth',
+    steps: [
+      'Enter a name, the backup folder path (e.g. /backup) and disk limit, then click Connect Google Drive.',
+      'Approve Backuply access in the Google tab that opens (it may ask you to sign in).',
+      'Google returns to your server; if the browser shows a WHM 401 / "Token Keamanan Tidak Valid" page, that is expected — copy the FULL URL from that address bar.',
+      'Paste that URL into "Callback URL (or authorization code)" and click Finish connection. The destination appears automatically once Backuply confirms it.',
+    ],
+  },
+  dropbox: {
+    title: 'Dropbox — authorize with a one-time code',
+    steps: [
+      'Enter a name, the backup folder path and disk limit, then click Connect Dropbox.',
+      'Click Open Dropbox authorize page, sign in and approve Backuply access.',
+      'Copy the authorization code Dropbox displays (if a page shows a code, copy it exactly).',
+      'Paste the code into the Dropbox authorization code box and click Complete Dropbox connection.',
+    ],
+  },
+  onedrive: {
+    title: 'OneDrive — connect with Microsoft OAuth',
+    steps: [
+      'Enter a name, the backup folder path (e.g. /backup) and disk limit, then click Connect OneDrive.',
+      'Sign in to Microsoft and approve Backuply access in the tab that opens.',
+      'Microsoft returns to your server; if the browser shows a WHM 401 / "Token Keamanan Tidak Valid" page, that is expected — copy the FULL URL from that address bar.',
+      'Paste that URL into "Callback URL (or authorization code)" and click Finish connection. The destination appears automatically once Backuply confirms it.',
+    ],
+  },
+};
+
+
 export function AddDestinationDialog({
   open,
   onOpenChange,
@@ -358,6 +425,14 @@ export function AddDestinationDialog({
                 <option value="onedrive">OneDrive (connect via Backuply OAuth)</option>
               </Select>
             </div>
+          </div>
+          <div className="rounded-[6px] border border-border bg-muted/40 p-3 text-xs" data-testid="protocol-help">
+            <p className="font-medium text-foreground">{PROTOCOL_HELP[type]?.title}</p>
+            <ol className="mt-1 list-decimal space-y-1 pl-4 text-muted-foreground">
+              {(PROTOCOL_HELP[type]?.steps ?? []).map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
           </div>
           {isCloudType(type) ? null : type === 'softaws' ? (
             <div className="space-y-3">
