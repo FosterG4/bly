@@ -55,7 +55,7 @@ const PROTOCOL_HELP: Record<string, { title: string; steps: string[] }> = {
     steps: [
       'Enter a name, the backup folder path (e.g. /backup) and disk limit, then click Connect Google Drive.',
       'Approve Backuply access in the Google tab that opens (it may ask you to sign in).',
-      'Google returns to your server; if the browser shows a WHM 401 / "Token Keamanan Tidak Valid" page, that is expected — copy the FULL URL from that address bar.',
+      'Google returns to your server; if the browser shows a WHM 401 error (invalid security token), that is expected — copy the FULL URL from that address bar.',
       'Paste that URL into "Callback URL (or authorization code)" and click Finish connection. The destination appears automatically once Backuply confirms it.',
     ],
   },
@@ -73,7 +73,7 @@ const PROTOCOL_HELP: Record<string, { title: string; steps: string[] }> = {
     steps: [
       'Enter a name, the backup folder path (e.g. /backup) and disk limit, then click Connect OneDrive.',
       'Sign in to Microsoft and approve Backuply access in the tab that opens.',
-      'Microsoft returns to your server; if the browser shows a WHM 401 / "Token Keamanan Tidak Valid" page, that is expected — copy the FULL URL from that address bar.',
+      'Microsoft returns to your server; if the browser shows a WHM 401 error (invalid security token), that is expected — copy the FULL URL from that address bar.',
       'Paste that URL into "Callback URL (or authorization code)" and click Finish connection. The destination appears automatically once Backuply confirms it.',
     ],
   },
@@ -306,7 +306,7 @@ export function AddDestinationDialog({
               </p>
               <div className="space-y-2 rounded-[6px] border border-border p-3">
                 <p className="text-xs text-muted-foreground">
-                  <strong>Browser shows a WHM error (401 / &quot;Token Keamanan Tidak Valid&quot;) after approving?</strong> That is expected: Backuply redirects back through a one-time server session that only the agent holds. Copy the <strong>full URL</strong> from that error page&apos;s address bar, paste it below, and click Finish connection.
+                  <strong>Browser shows a WHM 401 error (invalid security token) after approving?</strong> That is expected: Backuply redirects back through a one-time server session that only the agent holds. Copy the <strong>full URL</strong> from that error page&apos;s address bar, paste it below, and click Finish connection.
                 </p>
                 <div>
                   <Label htmlFor="dest-callback-input">Callback URL (or authorization code)</Label>
