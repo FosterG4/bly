@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -749,6 +750,10 @@ type CommandInput struct {
 	ServerID       string         `json:"server_id,omitempty"`
 	DestinationID  string         `json:"destination_id,omitempty"`
 	Destination    map[string]any `json:"destination,omitempty"`
+	Name           string         `json:"name,omitempty"`
+	BackupLocation string         `json:"backup_location,omitempty"`
+	DiskLimit      string         `json:"disk_limit_percent,omitempty"`
+	Provider       string         `json:"provider,omitempty"`
 }
 
 // restartableServices is the allowlist for restart_service (hub side). The
@@ -844,6 +849,32 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 			return Command{}, errBadRequest("validation", err.Error())
 		}
 		args["destination"] = clean
+	case proto.CmdOAuthStart:
+		provider := strings.TrimSpace(in.Provider)
+		switch provider {
+		case "gdrive", "dropbox", "onedrive":
+		default:
+			return Command{}, errBadRequest("validation", "provider must be gdrive, dropbox or onedrive for oauth_start")
+		}
+		name := strings.TrimSpace(in.Name)
+		if !hubDestNameRe.MatchString(name) {
+			return Command{}, errBadRequest("validation", "name is invalid for oauth_start")
+		}
+		loc := strings.TrimSpace(in.BackupLocation)
+		if !hubDestPathRe.MatchString(loc) || strings.Contains(loc, "..") {
+			return Command{}, errBadRequest("validation", "backup_location must be an absolute path without '..'")
+		}
+		lim := strings.TrimSpace(in.DiskLimit)
+		if lim == "" {
+			lim = "95"
+		}
+		if n, err := strconv.Atoi(lim); err != nil || n < 1 || n > 100 {
+			return Command{}, errBadRequest("validation", "disk_limit_percent must be 1-100")
+		}
+		args["provider"] = provider
+		args["name"] = name
+		args["backup_location"] = loc
+		args["disk_limit_percent"] = lim
 	case proto.CmdTestDestination, proto.CmdDeleteDestination:
 		dest := strings.TrimSpace(in.DestinationID)
 		if !downloadServerIDRe.MatchString(dest) || strings.HasPrefix(dest, "-") || dest == "0" {

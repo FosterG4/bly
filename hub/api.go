@@ -626,6 +626,8 @@ func (h *Hub) apiGetServer(w http.ResponseWriter, r *http.Request) {
 	if cmds == nil {
 		cmds = []Command{}
 	}
+	ru := requestUser(r)
+	hideOAuthOutputs(cmds, ru != nil && roleCanAdmin(ru.Role))
 	writeAPIJSON(w, 200, map[string]any{
 		"server":   srv,
 		"desired":  desired,
@@ -897,6 +899,8 @@ func (h *Hub) apiListCommands(w http.ResponseWriter, r *http.Request) {
 	if cmds == nil {
 		cmds = []Command{}
 	}
+	u := requestUser(r)
+	hideOAuthOutputs(cmds, u != nil && roleCanAdmin(u.Role))
 	resp := map[string]any{"commands": cmds}
 	if next != nil {
 		resp["next_cursor"] = encodeCursor(*next)
@@ -1256,3 +1260,17 @@ func (h *Hub) apiChangeUserPassword(w http.ResponseWriter, r *http.Request) {
 
 var _ = errors.Is
 var _ = pgx.ErrNoRows
+
+// hideOAuthOutputs masks one-time OAuth consent URLs (which embed a short-lived
+// WHM session in Backuply's state parameter) for non-admin readers. Only the
+// admin who initiated the flow may see the link.
+func hideOAuthOutputs(cmds []Command, admin bool) {
+	if admin {
+		return
+	}
+	for i := range cmds {
+		if cmds[i].Type == "oauth_start" && strings.Contains(cmds[i].Output, "http") {
+			cmds[i].Output = "(hidden — visible to admins only)"
+		}
+	}
+}

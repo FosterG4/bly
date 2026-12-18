@@ -123,6 +123,24 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		res.Status = "succeeded"
 		return res
 
+	case proto.CmdOAuthStart:
+		provider := fmt.Sprint(args["provider"])
+		name := fmt.Sprint(args["name"])
+		loc := fmt.Sprint(args["backup_location"])
+		lim := fmt.Sprint(args["disk_limit_percent"])
+		if lim == "<nil>" {
+			lim = ""
+		}
+		out, oerr := e.adapter.StartOAuth(ctx, provider, name, loc, lim)
+		res.FinishedAt = time.Now().UTC()
+		if oerr != nil {
+			res.Error = oerr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		res.Output = out
+		return res
+
 	case proto.CmdAddDestination:
 		spec, _ := args["destination"].(map[string]any)
 		if spec == nil {

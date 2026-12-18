@@ -22,6 +22,7 @@ const COMMAND_LABELS: Record<string, string> = {
   test_destination: 'Test backup server connection',
   delete_destination: 'Delete backup server (destructive)',
   add_destination: 'Add backup server (use the Destinations card form)',
+  oauth_start: 'Connect cloud destination (use Add backup server dialog)',
   collect_state: 'Collect state',
   refresh_license: 'Refresh license',
   enable_job: 'Enable job',
@@ -106,6 +107,7 @@ export function CommandDialog({
   const submit = () => {
     setError('');
     if (type === 'add_destination') return setError('Use the Add backup server button on the Inventory tab.');
+    if (type === 'oauth_start') return setError('Use Add backup server on the Inventory tab and choose Google Drive / Dropbox / OneDrive.');
     if (type === 'save_job') return setError('Use the Jobs tab → New job / Edit / Clone.');
     const input: CommandInput = { type };
     if (type === 'backup_now' || type === 'restore_check' || type === 'restore' || type === 'download_backup') {

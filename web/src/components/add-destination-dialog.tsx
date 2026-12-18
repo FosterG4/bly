@@ -10,6 +10,8 @@ import { Input, Label, Select } from './ui/input';
 import { Notice } from './ui/feedback';
 
 const DEFAULT_PORTS: Record<string, string> = { ftp: '21', sftp: '22', ssh: '22' };
+const CLOUD_LABEL: Record<string, string> = { gdrive: 'Google Drive', dropbox: 'Dropbox', onedrive: 'OneDrive' };
+const isCloudType = (t: string) => t in CLOUD_LABEL;
 
 export function AddDestinationDialog({
   open,
@@ -39,6 +41,8 @@ export function AddDestinationDialog({
   const [awsSecret, setAwsSecret] = React.useState('');
   const [path, setPath] = React.useState('/backup');
   const [limit, setLimit] = React.useState('95');
+  const [oauthUrl, setOauthUrl] = React.useState('');
+  const [oauthBusy, setOauthBusy] = React.useState(false);
   const [error, setError] = React.useState('');
 
   React.useEffect(() => {
@@ -59,6 +63,8 @@ export function AddDestinationDialog({
       setAwsSecret('');
       setPath('/backup');
       setLimit('95');
+      setOauthUrl('');
+      setOauthBusy(false);
       setError('');
     }
   }, [open]);
@@ -99,8 +105,87 @@ export function AddDestinationDialog({
     onError: (e) => setError(e instanceof ApiError ? e.message : 'Could not queue the add command'),
   });
 
+  const startOAuth = async () => {
+    setError('');
+    setOauthBusy(true);
+    try {
+      const res = await api.createCommand(serverId, {
+        type: 'oauth_start',
+        provider: type,
+        name: name.trim(),
+        backup_location: path.trim(),
+        disk_limit_percent: limit.trim(),
+      });
+      const id = res.command.id;
+      let output = '';
+      for (let i = 0; i < 40; i++) {
+        const list = await api.commands(serverId);
+        const c = list.commands.find((x) => x.id === id);
+        if (c && ['succeeded', 'failed', 'rejected', 'cancelled', 'expired'].includes(c.status)) {
+          if (c.status === 'succeeded') {
+            output = c.output.trim();
+          } else {
+            throw new Error(c.error || `OAuth start ${c.status}`);
+          }
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+      if (!output) throw new Error('Timed out waiting for the agent to start OAuth');
+      if (output.startsWith('https://')) {
+        setOauthUrl(output);
+      } else {
+        toast.success(`Destination "${name.trim()}" was added by Backuply.`);
+        void qc.invalidateQueries({ queryKey: ['server', serverId] });
+        onOpenChange(false);
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Could not start the cloud connection');
+    } finally {
+      setOauthBusy(false);
+    }
+  };
+
+  const destinationReady = async (): Promise<boolean> => {
+    try {
+      const res = await api.server(serverId);
+      return (res.server?.destinations ?? []).some((d) => d.name === name.trim());
+    } catch {
+      return false;
+    }
+  };
+
+  React.useEffect(() => {
+    if (!open || !oauthUrl) return;
+    let stopped = false;
+    const check = async () => {
+      if (stopped) return;
+      if (await destinationReady()) {
+        if (stopped) return;
+        toast.success(`Backup server connected: ${name.trim()}`);
+        void qc.invalidateQueries({ queryKey: ['server', serverId] });
+        setOauthUrl('');
+        onOpenChange(false);
+      }
+    };
+    const iv = window.setInterval(() => void check(), 4000);
+    return () => {
+      stopped = true;
+      window.clearInterval(iv);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, oauthUrl, name, serverId]);
+
   const submit = () => {
     setError('');
+    if (isCloudType(type)) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}$/.test(name.trim())) return setError('Name is required (letters, digits, spaces, . _ -)');
+      if (!path.trim().startsWith('/')) return setError('Path must be absolute (start with /)');
+      const cn = Number(limit);
+      if (!/^\d+$/.test(limit.trim()) || cn < 1 || cn > 100) return setError('Disk limit must be 1-100');
+      void startOAuth();
+      return;
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}$/.test(name.trim())) return setError('Name is required (letters, digits, spaces, . _ -)');
     if (type === 'softaws') {
       if (!awsRegion.trim() || !awsBucket.trim() || !awsKey.trim() || !awsSecret) return setError('Region, bucket, access key and secret key are required for S3');
@@ -124,6 +209,45 @@ export function AddDestinationDialog({
       <DialogContent title="Add backup server" description={`Creates a remote storage server in Backuply on ${serverName}. Credentials are sent encrypted to the agent and are never stored or shown again.`}>
         <div className="space-y-3">
           {error && <Notice tone="err">{error}</Notice>}
+          {oauthUrl && (
+            <div className="space-y-3">
+              <Notice tone="warn">
+                <strong>Security note:</strong> this one-time link contains a short-lived WHM panel session for {serverName} (Backuply&apos;s broker redirects back through it). Open it only on a device you trust; the session is minted just for this connection and expires on its own.
+              </Notice>
+              <div>
+                <a
+                  href={oauthUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-[6px] bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+                >
+                  Open {CLOUD_LABEL[type] ?? type} consent page ↗
+                </a>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Approve access in the new tab, then come back here — we check every few seconds and close this dialog when Backuply creates the destination (name <span className="font-mono">{name.trim()}</span>, folder <span className="font-mono">{path.trim()}</span>).
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => { setOauthUrl(''); onOpenChange(false); }}>Cancel</Button>
+                <Button
+                  onClick={async () => {
+                    if (await destinationReady()) {
+                      toast.success(`Backup server connected: ${name.trim()}`);
+                      void qc.invalidateQueries({ queryKey: ['server', serverId] });
+                      setOauthUrl('');
+                      onOpenChange(false);
+                    } else {
+                      toast.info('Not connected yet — approve access in the consent tab first.');
+                    }
+                  }}
+                >
+                  I&apos;ve approved — check now
+                </Button>
+              </div>
+            </div>
+          )}
+          {!oauthUrl && (
+            <>
           <div>
             <Label htmlFor="dest-name">Name</Label>
             <Input id="dest-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Backup FTP" />
@@ -144,10 +268,13 @@ export function AddDestinationDialog({
                 <option value="sftp">SFTP</option>
                 <option value="ssh">SSH (SFTP)</option>
                 <option value="softaws">Amazon S3 / S3 compatible</option>
+                <option value="gdrive">Google Drive (connect via Backuply OAuth)</option>
+                <option value="dropbox">Dropbox (connect via Backuply OAuth)</option>
+                <option value="onedrive">OneDrive (connect via Backuply OAuth)</option>
               </Select>
             </div>
           </div>
-          {type === 'softaws' ? (
+          {isCloudType(type) ? null : type === 'softaws' ? (
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -236,10 +363,12 @@ export function AddDestinationDialog({
           </div>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button onClick={submit} disabled={create.isPending}>
-              {create.isPending ? 'Queuing…' : 'Add backup server'}
+            <Button onClick={submit} disabled={create.isPending || oauthBusy}>
+              {oauthBusy ? 'Starting OAuth…' : isCloudType(type) ? `Connect ${CLOUD_LABEL[type]}` : create.isPending ? 'Queuing…' : type === 'softaws' ? 'Add S3 backup server' : 'Add backup server'}
             </Button>
           </div>
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>

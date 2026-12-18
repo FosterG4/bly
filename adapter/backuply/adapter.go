@@ -39,6 +39,8 @@ type Adapter interface {
 	TestDestination(ctx context.Context, destID string) (string, error)
 	DeleteDestination(ctx context.Context, destID string) (string, error)
 	AddDestination(ctx context.Context, spec map[string]any) (string, error)
+	// StartOAuth begins Backuply cloud OAuth; returns the provider consent URL.
+	StartOAuth(ctx context.Context, provider, name, backupLocation, diskLimit string) (string, error)
 }
 
 // Real is the real Backuply adapter (CLI + optional API + read-only SQLite).
