@@ -146,7 +146,7 @@ Admin-only non-destructive additions: `add_destination`, `test_destination`, `do
 | Feature | Where | Result |
 |---|---|---|
 | Installer → enroll → agent online | WHM test host | Verified; agent active, version `1.0.0` |
-| Inventory/state, jobs baseline | WHM | `Job 1 test` (`-1` local `/backup`), `Job 2 test` (remote `1` GDRIVE GAANG `/backup/test1`) enabled weekly |
+| Inventory/state, jobs baseline | WHM | job 1 (`<local-job>`) (`-1` local `/backup`), job 2 (`<remote-job>`) (remote `1` <remote-destination> `/backup/test1`) enabled weekly |
 | Logs read + Logs tab | WHM | Errors displayed |
 | Backups tab restore points | WHM | 23→27 restore points listed |
 | Save job / create-edit-delete job | WHM | `GB UI Test` created/edited/deleted live |
@@ -154,13 +154,13 @@ Admin-only non-destructive additions: `add_destination`, `test_destination`, `do
 | Download (panel bridge → hub spool → browser) | Live | 132,836 bytes, gzip magic `1f8b` |
 | Background download watcher | Live Playwright | Queued toast → leave page → Home notification → click Download → 132,836 B gzip; screenshot `27-download-ready-notification.png` |
 | Settings write | WHM panel | `soft_email`/`from_email=admin@<test-host>`, `gzip_level=6`, `max_allowed_packet=64`, `sftp_timeout=60`, `download_storage_limit=1024` |
-| Test destination | WHM | `connection succeeded` on `GDRIVE GAANG` |
+| Test destination | WHM | `connection succeeded` on `<remote-destination>` |
 | Delete destination | WHM | id 9999 confirm flow succeeded; id 1 actual delete exposed false-failure bug (fixed: verify list; retested delete path; Local/dest list behavior confirmed) |
 | Add destination (FTP) | WHM (temp FTP) | `Backup Server has been added successfully` |
 | Cloud OAuth start (GDrive/OneDrive) | WHM | Consent URL correct host; state carries `loc_name/backup_loc/url`; security warning shown; output masked for non-admin |
 | Dropbox OAuth step 1 | WHM | Dropbox authorize URL (`client_id` length 15, `response_type=code`, `token_access_type=offline`); invalid code → Backuply `code doesn't exist or has expired` |
 | OneDrive callback replay | WHM | Invalid code replayed under fresh session reached Backuply handler (no 401); destination not created; `auth_code` stripped from stored args |
-| GDRIVE GAANG reconnect | WHM | Reconnected via OAuth flow; `backup.json` jobs again point to `-1` and `1` (later deleted again by user — see current state below) |
+| <remote-destination> reconnect | WHM | Reconnected via OAuth flow; `backup.json` jobs again point to `-1` and `1` (later deleted again by user — see current state below) |
 | Monitoring | WHM | Specs 4 cores/8 GB; metrics sampled; overlay markers 12 rects over 6 charts; 308 points/1h; history charts render |
 | Agent-offline classification | WHM | `systemctl stop gbackup-agent` → `agent_offline` warn at 87 s (no `server_down`); start → closed in 11 s |
 | Power-off test | WHM reboot | Back in 190 s; only one `server_down` incident; auto-resolved; 0 open after |
@@ -168,7 +168,7 @@ Admin-only non-destructive additions: `add_destination`, `test_destination`, `do
 | Restart service | WHM httpd | Allowlisted restart works, audited, incident history |
 | Incidents notes/ack | Live Playwright | Admin note saved and persisted (`20/21` screenshots) |
 | Protocol guides | Live Playwright | All 7 protocols show own title + 4 steps (`33`, `34`) |
-| Destinations card | Live Playwright | Shows only `GDRIVE GAANG` (Local hidden), `Inventory (0)` after deletion; job dialog still offers Local |
+| Destinations card | Live Playwright | Shows only `<remote-destination>` (Local hidden), `Inventory (0)` after deletion; job dialog still offers Local |
 | Tab persistence + 3s polling | Live Playwright | `?tab=inventory` survives reload; selected tab Inventory; 2 detail polls in 7.5 s; build stamp `b396af6` |
 | Cache headers | VPS curl | `/` → `no-store, must-revalidate`; `/_next/static` → immutable |
 | `go vet ./... && go test ./...`, web `pnpm typecheck`, `pnpm lint`, `pnpm test` (17/17) | Local workstation | Pass at `b396af6` |
@@ -180,7 +180,7 @@ Screenshots: `<local-screenshots-dir>` (`08`–`35`).
 ## 8. Still open / known gaps
 
 **Test-host state to restore first:**
-- Remote destinations were deleted again from the dashboard (`backup_servers.json` = `[]`; hub destinations `[]`). **`GDRIVE GAANG` is disconnected and `Job 2 test` points at missing remote id `1`.** Reconnect via Inventory → Add backup server → Google Drive → name `GDRIVE GAANG`, path `/backup/test1`, paste the 401 callback URL into the dialog.
+- Remote destinations were deleted again from the dashboard (`backup_servers.json` = `[]`; hub destinations `[]`). **`<remote-destination>` is disconnected and job 2 (`<remote-job>`) points at missing remote id `1`.** Reconnect via Inventory → Add backup server → Google Drive → name `<remote-destination>`, path `/backup/test1`, paste the 401 callback URL into the dialog.
 - Temp FTP probe (`pyftpdlib`, port 2121, user `gbprobe`, `/tmp/gbftp*`) may still be running — remove if present.
 - After reconnect verify baseline: both jobs enabled; job 1 → `backup_server -1`, job 2 → `1`.
 
@@ -207,7 +207,7 @@ Two external reviews were merged; duplicates dropped and code facts checked. Eac
 
 | Item | Status / action |
 |---|---|
-| Test server baseline broken (`Job 2 test` → deleted id `1`, temp FTP leftover) | **[open]** reconnect GDRIVE GAANG, kill/remove FTP probe, re-check jobs |
+| Test server baseline broken (job 2 (`<remote-job>`) → deleted id `1`, temp FTP leftover) | **[open]** reconnect <remote-destination>, kill/remove FTP probe, re-check jobs |
 | `scripts/e2e.sh` not run after migrations 0009–0013 + new commands | **[open]** run against local PostgreSQL |
 | Public ops details in `REVIEW.md` (IPs, hostnames, account, local Windows path) | **[done]** this file sanitised to placeholders; keep deployment specifics private |
 | Download spool abuse (8 GiB per file, 2 h TTL) | **[partly]** agent/server binding is enforced (`hub/downloads.go` checks `id AND server_id` from mTLS agent); **[open]** global spool quota + free-space preflight, 0600 cleanup on crash/SIGTERM, isolate spool from DB disk, audit `GET /api/v1/downloads/{id}` |
@@ -263,6 +263,14 @@ Two external reviews were merged; duplicates dropped and code facts checked. Eac
 - OAuth `auth_code` is removed from `commands.args` for all terminal results (`hub/agentapi.go`).
 
 ---
+
+## 9b. Goal A (Stabilize) progress — 2026-12-18
+
+- [done] Temp FTP probe removed from the test host (`/tmp/gbftp*`, no listener on 2121); leftover temp files cleaned.
+- [done] `scripts/e2e.sh` run and extended for incidents, downloads and monitoring on the VPS with a temp PostgreSQL: **204 PASS / 0 FAIL**.
+- [done] `RESTIC_PASSWORD` is no longer set on the agent process; it is passed only to the restic child's environment (`adapter/backuply/exec.go`, `options.go`, `adapter.go`), with `restic_env_test.go` tests.
+- [done] Deployment details moved out of this file into gitignored `private/DEPLOYMENT.md`; names in this status file are placeholders.
+- [open — needs operator] Reconnect `<remote-destination>` via the dashboard OAuth flow (Google Drive, path `/backup/test1`), then verify job 1 → `-1`, job 2 → `1`, both enabled weekly Sunday 00:00 (`/etc/cron.d/backuply_admin_autobackups` 2 lines).
 
 ## 10. Earlier hardening (still in place, summarised)
 

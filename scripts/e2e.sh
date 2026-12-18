@@ -267,6 +267,64 @@ is "drift reports schedule, exclude and retries" "$(q "select count(*) from job_
 is "api drift list has server name" "$(api $H/api/v1/drift | jget '"server_name" in d["drift"][0]')" True
 is "server detail combines tabs" "$(api $H/api/v1/servers/$S | jget 'all(k in d for k in ("server","desired","drift","runs","commands"))')" True
 
+# ---- incidents API (Goal 3) ----
+q "insert into incidents(server_id,kind,service,severity,reason) values ('$S','service_down','httpd','error','e2e service down')" >/dev/null
+IID=$(q "select id from incidents where server_id='$S' and kind='service_down' and service='httpd' order by started_at desc limit 1")
+is "incidents list open for server" "$(api "$H/api/v1/incidents?state=open&server_id=$S" | jget '[i["id"] for i in d["incidents"] if i["kind"]=="service_down" and i["service"]=="httpd"][0]')" "$IID"
+is "incidents list viewer allowed" "$(curl -sk -b "$W/vjar" "$H/api/v1/incidents?state=open&server_id=$S" -o /dev/null -w '%{http_code}')" 200
+is "incidents bad state 400" "$(api -o /dev/null -w '%{http_code}' "$H/api/v1/incidents?state=bogus")" 400
+is "incident ack viewer 403" "$(curl -sk -b "$W/vjar" -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/incidents/$IID/ack)" 403
+is "incident note viewer 403" "$(curl -sk -b "$W/vjar" -o /dev/null -w '%{http_code}' $J -d '{"notes":"v"}' $H/api/v1/incidents/$IID/notes)" 403
+is "incident ack admin 200" "$(api -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/incidents/$IID/ack)" 200
+is "incident acknowledged state stored" "$(q "select state from incidents where id='$IID'")" acknowledged
+is "incident ack audited" "$(q "select count(*) from audit_log where action='incident_ack' and entity_id='$IID'")" 1
+is "incident note saved" "$(api -o /dev/null -w '%{http_code}' $J -d '{"notes":"e2e checked"}' $H/api/v1/incidents/$IID/notes)" 200
+is "incident note stored" "$(q "select notes from incidents where id='$IID'")" "e2e checked"
+is "incident note too long 400" "$(api -o /dev/null -w '%{http_code}' $J -d "{\"notes\":\"$(python3 -c 'print("x"*2001)')\"}" $H/api/v1/incidents/$IID/notes)" 400
+is "incident note audited" "$(q "select count(*) from audit_log where action='incident_note' and entity_id='$IID'")" 1
+q "update incidents set ended_at=now(), state='resolved' where id='$IID'" >/dev/null
+is "incidents resolved filter" "$(api "$H/api/v1/incidents?state=resolved&server_id=$S" | jget 'len([i for i in d["incidents"] if i["kind"]=="service_down"])>=1')" True
+is "incident ack resolved 404" "$(api -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/incidents/$IID/ack)" 404
+
+# ---- download spool (Goal 1) ----
+is "download create admin 201" "$(api -o /dev/null -w '%{http_code}' $J -d '{"type":"download_backup","user":"alice","filename":"e2e-backup.tar.gz"}' $H/api/v1/servers/$S/commands)" 201
+DL=$(q "select id from commands where type='download_backup' order by created_at desc limit 1")
+is "download create pending" "$(q "select status from commands where id='$DL'")" pending
+sync b >/dev/null
+is "download dispatched to agent" "$(q "select status from commands where id='$DL'")" dispatched
+is "download upload anonymous 401" "$(code -X POST --data-binary 'payload' $H/agent/v1/downloads/$DL)" 401
+api $J -d '{"name":"dl-other"}' $H/api/v1/servers >/dev/null
+KO=$(api $H/api/v1/servers | jget '[s["id"] for s in d["servers"] if s["name"]=="dl-other"][0]')
+bundle $KO '{}' k
+is "download upload other server 404" "$(code --cert k.crt --key k.key -X POST --data-binary 'x' $H/agent/v1/downloads/$DL)" 404
+is "download upload agent bytes 200" "$(code --cert b.crt --key b.key -X POST --data-binary 'gzip-bytes-e2e' $H/agent/v1/downloads/$DL)" 200
+is "download not served before success 404" "$(api $H/api/v1/downloads/$DL -o /dev/null -w '%{http_code}')" 404
+is "download result succeeded" "$(code --cert b.crt --key b.key $J -d '{"status":"succeeded","output":"downloaded"}' $H/agent/v1/commands/$DL/result)" 200
+is "download anonymous refused" "$(code $H/api/v1/downloads/$DL)" 401
+is "download viewer forbidden" "$(curl -sk -b "$W/vjar" -o /dev/null -w '%{http_code}' $H/api/v1/downloads/$DL)" 403
+is "download admin bytes" "$(api $H/api/v1/downloads/$DL)" "gzip-bytes-e2e"
+is "download content disposition" "$(api -D - -o /dev/null $H/api/v1/downloads/$DL | grep -ci 'content-disposition: attachment; filename="e2e-backup.tar.gz"')" 1
+is "download no-store" "$(api -D - -o /dev/null $H/api/v1/downloads/$DL | grep -ci 'cache-control: no-store')" 1
+q "insert into commands(server_id,type,status) values ('$S','collect_state','dispatched')" >/dev/null
+CS=$(q "select id from commands where server_id='$S' and type='collect_state' and status='dispatched' order by created_at desc limit 1")
+is "download upload wrong command type 409" "$(code --cert b.crt --key b.key -X POST --data-binary 'x' $H/agent/v1/downloads/$CS)" 409
+
+# ---- monitoring ingest and query (Goal 2) ----
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+MP='{"protocol_version":"1","agent_version":"e2e","sent_at":"'$NOW'","specs":{"collected_at":"'$NOW'","hostname":"web1.test","cpu_model":"e2e cpu","cores":2,"mem_total_bytes":8589934592},"samples":[{"at":"'$NOW'","cpu":{"usage_pct":12.5,"load1":0.1},"mem":{"total_bytes":8589934592,"used_bytes":1073741824,"available_bytes":6442450944},"uptime_sec":123}]}'
+is "metrics anonymous 401" "$(code $J -d "$MP" $H/agent/v1/metrics)" 401
+is "metrics wrong protocol 426" "$(code --cert b.crt --key b.key $J -d '{"protocol_version":"0"}' $H/agent/v1/metrics)" 426
+is "metrics invalid json 400" "$(code --cert b.crt --key b.key $J -d '{' $H/agent/v1/metrics)" 400
+is "metrics accepted" "$(code --cert b.crt --key b.key $J -d "$MP" $H/agent/v1/metrics)" 200
+is "metrics stored" "$(q "select count(*) from metric_samples where server_id='$S' and cpu_pct=12.5")" 1
+is "metrics specs stored" "$(q "select specs->>'hostname' from server_specs where server_id='$S'")" web1.test
+is "metrics api 1h point" "$(api "$H/api/v1/servers/$S/metrics?range=1h" | jget 'd["source"]=="raw" and len(d["points"])>=1 and d["points"][-1]["cpu_pct"]==12.5')" True
+is "metrics api mem available pct" "$(api "$H/api/v1/servers/$S/metrics?range=1h" | jget 'd["points"][-1]["mem_avail_pct"]==75')" True
+is "metrics api specs" "$(api "$H/api/v1/servers/$S/metrics?range=1h" | jget 'd["specs"]["hostname"]')" web1.test
+is "metrics api viewer ok" "$(curl -sk -b "$W/vjar" "$H/api/v1/servers/$S/metrics?range=1h" | jget 'd["range"]')" 1h
+is "metrics api bad range 400" "$(code -b "$W/jar" "$H/api/v1/servers/$S/metrics?range=2w")" 400
+
+
 # ---- server disable, audit TRUNCATE, session revocation ----
 is "disable server via patch" "$(api -X PATCH $J -d '{"disabled":true}' $H/api/v1/servers/$S -o /dev/null -w '%{http_code}')" 200
 is "disabled agent sync" "$(sync b)" 403

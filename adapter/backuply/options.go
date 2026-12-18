@@ -27,11 +27,18 @@ var ErrUnsupported = errors.New("backuply: unsupported by this Backuply version"
 // tests never need a real Backuply installation.
 type ExecFunc func(ctx context.Context, name string, args ...string) (stdout string, stderr string, err error)
 
+// ExecEnvFunc runs a command with additional environment variables.
+type ExecEnvFunc func(ctx context.Context, name string, env []string, args ...string) (stdout string, stderr string, err error)
+
 // Options configures a real adapter instance. Every field maps to an agent
 // environment variable so nothing is hard-coded.
 type Options struct {
 	// Executor for CLI and restic commands. Defaults to os/exec.
 	Exec ExecFunc
+	// ExecWithEnv runs restic with an explicit environment (RESTIC_PASSWORD is
+	// passed only to restic, never set on the agent process). Defaults to
+	// os/exec with a filtered environment; tests may inject it separately.
+	ExecWithEnv ExecEnvFunc
 
 	// CLI binaries and paths.
 	BackuplyBin string // BACKUPLY_BIN (default "backuply")
@@ -78,6 +85,15 @@ type Options struct {
 func (o Options) withDefaults() Options {
 	if o.Exec == nil {
 		o.Exec = defaultExec
+		if o.ExecWithEnv == nil {
+			o.ExecWithEnv = defaultExecWithEnv
+		}
+	}
+	if o.ExecWithEnv == nil {
+		ev := o.Exec
+		o.ExecWithEnv = func(ctx context.Context, name string, env []string, args ...string) (string, string, error) {
+			return ev(ctx, name, args...)
+		}
 	}
 	if o.BackuplyBin == "" {
 		o.BackuplyBin = "backuply"

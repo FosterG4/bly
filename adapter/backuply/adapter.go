@@ -101,7 +101,13 @@ func (r *Real) run(ctx context.Context, args ...string) (string, string, error) 
 func (r *Real) restic(ctx context.Context, args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.opts.CommandTimeout)
 	defer cancel()
-	return r.opts.Exec(ctx, r.opts.ResticBin, args...)
+	var env []string
+	if r.opts.ResticPassword != "" {
+		// Pass the password only to restic's own environment; never set it on
+		// the agent process (other children must not inherit it).
+		env = append(env, "RESTIC_PASSWORD="+r.opts.ResticPassword)
+	}
+	return r.opts.ExecWithEnv(ctx, r.opts.ResticBin, env, args...)
 }
 
 // ---- Read-only state discovery ------------------------------------------
@@ -339,9 +345,6 @@ func sqlBool(v any) bool {
 }
 
 func (r *Real) resticSummary(ctx context.Context) (*proto.ResticSummary, error) {
-	if r.opts.ResticPassword != "" {
-		_ = os.Setenv("RESTIC_PASSWORD", r.opts.ResticPassword)
-	}
 	sum := &proto.ResticSummary{Ok: true}
 	out, stderr, err := r.restic(ctx, "-r", r.opts.ResticRepo, "snapshots", "--json")
 	if err != nil {

@@ -24,3 +24,6 @@ web/tsconfig.tsbuildinfo
 
 # local test drivers
 *.tmp.mjs
+
+# private deployment notes (IPs, hostnames, accounts, local paths)
+private/
