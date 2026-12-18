@@ -274,6 +274,103 @@ function TotpCard() {
   );
 }
 
+function GlobalThresholdsCard() {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const isAdmin = me?.user.role === 'admin';
+  const q = useQuery({ queryKey: ['global-alert-settings'], queryFn: () => api.globalAlertSettings(), enabled: isAdmin });
+  const [vals, setVals] = React.useState<Record<string, string>>({});
+  const [err, setErr] = React.useState('');
+  React.useEffect(() => {
+    if (!q.data) return;
+    const e = q.data.effective as unknown as Record<string, number>;
+    const next: Record<string, string> = {};
+    for (const k of Object.keys(e)) next[k] = String(e[k]);
+    setVals(next);
+  }, [q.data]);
+  const save = useMutation({
+    mutationFn: () => {
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(vals)) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) throw new Error(`${k} must be a number`);
+        out[k] = n;
+      }
+      return api.putGlobalAlertSettings(out);
+    },
+    onSuccess: () => {
+      setErr('');
+      toast.success('Saved global alert thresholds');
+      void qc.invalidateQueries({ queryKey: ['global-alert-settings'] });
+    },
+    onError: (e) => setErr(errMessage(e, 'Could not save global thresholds')),
+  });
+  const reset = useMutation({
+    mutationFn: () => api.putGlobalAlertSettings({}),
+    onSuccess: () => {
+      setErr('');
+      toast.success('Reset global thresholds to defaults');
+      void qc.invalidateQueries({ queryKey: ['global-alert-settings'] });
+    },
+    onError: (e) => setErr(errMessage(e, 'Could not reset thresholds')),
+  });
+  if (!isAdmin) return null;
+  const labels: Record<string, string> = {
+    cpu_warn_pct: 'CPU warn %', cpu_crit_pct: 'CPU critical %', cpu_for_sec: 'CPU for (s)',
+    mem_warn_pct: 'Available RAM warn %', mem_crit_pct: 'Available RAM critical %', mem_for_sec: 'RAM for (s)',
+    disk_warn_pct: 'Disk warn %', disk_crit_pct: 'Disk critical %', disk_for_sec: 'Disk for (s)',
+    io_warn_pct: 'Disk busy warn %', io_crit_pct: 'Disk busy critical %', io_for_sec: 'I/O for (s)',
+    load_warn: 'Load/thread warn', load_crit: 'Load/thread critical', load_for_sec: 'Load for (s)',
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <div>
+          <CardTitle>Global alert thresholds</CardTitle>
+          <CardDescription>
+            Defaults for every server. Per-server values set in the Monitoring tab override these.
+          </CardDescription>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {err && <Notice tone="err">{err}</Notice>}
+        {q.isLoading && <LoadingBlock label="Loading thresholds…" />}
+        {q.isError && <ErrorState message={errMessage(q.error, 'Could not load thresholds')} onRetry={() => void q.refetch()} />}
+        {q.data && (
+          <>
+            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              {Object.entries(labels).map(([k, label]) => (
+                <div key={k}>
+                  <Label htmlFor={`gt-${k}`}>{label}</Label>
+                  <Input
+                    id={`gt-${k}`}
+                    type="number"
+                    step="any"
+                    value={vals[k] ?? ''}
+                    onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))}
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button onClick={() => save.mutate()} disabled={save.isPending}>
+                {save.isPending && <Spinner />} Save global thresholds
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => reset.mutate()}
+                disabled={reset.isPending}
+              >
+                Reset to defaults
+              </Button>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function AccountSection() {
   const { me } = useAuth();
   const rows: [string, string][] = [
@@ -306,6 +403,7 @@ function AccountSection() {
       </Card>
       <ChangePasswordCard />
       <TotpCard />
+      <GlobalThresholdsCard />
     </div>
   );
 }

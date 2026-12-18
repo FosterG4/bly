@@ -293,6 +293,7 @@ var operatorAllowedCommands = map[string]bool{
 	"run_job":       true,
 	"restore_check": true,
 	"collect_state": true,
+	"service_logs":  true,
 }
 
 // sameOriginAllowed mirrors net/http.CrossOriginProtection but also trusts

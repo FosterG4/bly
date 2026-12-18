@@ -132,6 +132,13 @@ export const api = {
     request<{ servers: Server[] }>(`/servers${qs(filters)}`),
   serverMetrics: (id: string, range: string) => request<MetricsResponse>(`/servers/${id}/metrics?range=${range}`),
   alertSettings: (id: string) => request<AlertSettingsResponse>(`/servers/${id}/alert-settings`),
+  globalAlertSettings: () =>
+    request<AlertSettingsResponse & { global: boolean }>('/alert-settings'),
+  putGlobalAlertSettings: (settings: Record<string, number>) =>
+    request<AlertSettingsResponse & { global: boolean }>('/alert-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ settings }),
+    }),
   serverServices: (id: string) => request<ServerServicesResponse>(`/servers/${id}/services`),
   setServiceWatch: (id: string, services: string[], autoRestart: string[] = []) =>
     request<{ ok: boolean; services: string[] }>(`/servers/${id}/services/watch`, { method: 'PUT', body: JSON.stringify({ services, auto_restart: autoRestart }) }),

@@ -298,6 +298,31 @@ func pf(v pgtype.Float8) *float64 {
 	return &x
 }
 
+// globalAlertRules loads the global settings row (empty = defaults) and
+// returns the effective base rules plus the raw stored overrides.
+func (st *Store) globalAlertRules(ctx context.Context) (MonitorRules, map[string]any, error) {
+	rules := defaultMonitorRules()
+	stored := map[string]any{}
+	var raw []byte
+	err := st.pool.QueryRow(ctx, `SELECT settings FROM global_alert_settings WHERE id=1`).Scan(&raw)
+	if err != nil && !errorsIsNoRows(err) {
+		return rules, stored, err
+	}
+	if len(raw) > 0 {
+		if json.Unmarshal(raw, &stored) == nil {
+			if r2, aerr := applyMonitorOverrides(rules, stored); aerr == nil {
+				rules = r2
+			}
+		}
+	}
+	return rules, stored, nil
+}
+
+// errorsIsNoRows keeps this file independent of pgx error imports.
+func errorsIsNoRows(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no rows")
+}
+
 // computeMonitorAlerts loads recent samples, specs and per-server alert
 // settings and derives the monitoring alerts (muted servers are skipped).
 func (st *Store) computeMonitorAlerts(ctx context.Context, servers []Server, now time.Time) ([]Alert, error) {
@@ -311,6 +336,11 @@ func (st *Store) computeMonitorAlerts(ctx context.Context, servers []Server, now
 		return nil, nil
 	}
 
+	// Global rules are the base; per-server rows override them.
+	baseRules, _, berr := st.globalAlertRules(ctx)
+	if berr != nil {
+		baseRules = defaultMonitorRules()
+	}
 	// Settings + mute state.
 	rows, err := st.pool.Query(ctx, `SELECT server_id::text, settings, muted_until FROM server_alert_settings`)
 	if err != nil {
@@ -329,7 +359,7 @@ func (st *Store) computeMonitorAlerts(ctx context.Context, servers []Server, now
 		if mutedUntil != nil && mutedUntil.After(now) {
 			muted[id] = true
 		}
-		rules := defaultMonitorRules()
+		rules := baseRules
 		if len(raw) > 0 {
 			var m map[string]any
 			if json.Unmarshal(raw, &m) == nil {
@@ -431,7 +461,7 @@ func (st *Store) computeMonitorAlerts(ctx context.Context, servers []Server, now
 		s := serverByID[id]
 		rules, ok := rulesByServer[id]
 		if !ok {
-			rules = defaultMonitorRules()
+			rules = baseRules
 		}
 		alerts = append(alerts, monitorAlertsFromPoints(id, s.Name, rules, pts, now)...)
 	}
@@ -463,13 +493,14 @@ func (h *Hub) apiGetAlertSettings(w http.ResponseWriter, r *http.Request) {
 	if err == nil && len(raw) > 0 {
 		_ = json.Unmarshal(raw, &settings)
 	}
-	eff := defaultMonitorRules()
+	base, _, _ := h.store.globalAlertRules(ctx)
+	eff := base
 	if e2, err := applyMonitorOverrides(eff, settings); err == nil {
 		eff = e2
 	}
 	now := time.Now().UTC()
 	writeAPIJSON(w, 200, alertSettingsResponse{
-		ServerID: id, Defaults: defaultMonitorRules(), Settings: settings, Effective: eff,
+		ServerID: id, Defaults: base, Settings: settings, Effective: eff,
 		MutedUntil: mutedUntil, Muted: mutedUntil != nil && mutedUntil.After(now),
 	})
 }
@@ -497,7 +528,8 @@ func (h *Hub) apiPutAlertSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Settings == nil {
 		body.Settings = map[string]any{}
 	}
-	if _, err := applyMonitorOverrides(defaultMonitorRules(), body.Settings); err != nil {
+	baseRules, _, _ := h.store.globalAlertRules(ctx)
+	if _, err := applyMonitorOverrides(baseRules, body.Settings); err != nil {
 		writeAPIError(w, errBadRequest("validation", err.Error()))
 		return
 	}
@@ -527,4 +559,52 @@ func (h *Hub) apiPutAlertSettings(w http.ResponseWriter, r *http.Request) {
 		ServerID: id, Defaults: defaultMonitorRules(), Settings: body.Settings, Effective: eff,
 		MutedUntil: mutedUntil, Muted: mutedUntil != nil && mutedUntil.After(now),
 	})
+}
+
+// ---------------- global alert thresholds API ----------------
+
+func (h *Hub) apiGetGlobalAlertSettings(w http.ResponseWriter, r *http.Request) {
+	eff, stored, err := h.store.globalAlertRules(r.Context())
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeAPIJSON(w, 200, map[string]any{
+		"defaults":  defaultMonitorRules(),
+		"settings":  stored,
+		"effective": eff,
+		"global":    true,
+	})
+}
+
+func (h *Hub) apiPutGlobalAlertSettings(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	if u == nil || !roleCanAdmin(u.Role) {
+		writeAPIError(w, errForbidden("admin role required"))
+		return
+	}
+	var body struct {
+		Settings map[string]any `json:"settings"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		writeAPIError(w, errBadRequest("validation", "invalid JSON body"))
+		return
+	}
+	if body.Settings == nil {
+		body.Settings = map[string]any{}
+	}
+	eff, err := applyMonitorOverrides(defaultMonitorRules(), body.Settings)
+	if err != nil {
+		writeAPIError(w, errBadRequest("validation", err.Error()))
+		return
+	}
+	raw, _ := json.Marshal(body.Settings)
+	if _, err := h.store.pool.Exec(r.Context(), `
+		INSERT INTO global_alert_settings(id, settings, updated_at) VALUES (1,$1,now())
+		ON CONFLICT (id) DO UPDATE SET settings=EXCLUDED.settings, updated_at=now()`, raw); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	h.svcAudit(r.Context(), u, "global_alert_settings_update", "alert_settings", "global", map[string]any{"settings": body.Settings})
+	writeAPIJSON(w, 200, map[string]any{"defaults": defaultMonitorRules(), "settings": body.Settings, "effective": eff, "global": true})
 }

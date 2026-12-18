@@ -822,6 +822,12 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 			return Command{}, errBadRequest("validation", "service is not on the restart allowlist")
 		}
 		args["service"] = svc
+	case proto.CmdServiceLogs:
+		svc := strings.TrimSpace(in.Service)
+		if !restartableServices[svc] {
+			return Command{}, errBadRequest("validation", "service is not on the service allowlist")
+		}
+		args["service"] = svc
 	case proto.CmdSaveJob:
 		clean, err := sanitizeJobSpec(in.Spec)
 		if err != nil {

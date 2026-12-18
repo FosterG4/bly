@@ -139,6 +139,8 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/servers/{id}/services/watch", withAPIID(h.apiPutServiceWatch))
 	mux.HandleFunc("GET /api/v1/servers/{id}/alert-settings", withAPIID(h.apiGetAlertSettings))
 	mux.HandleFunc("PUT /api/v1/servers/{id}/alert-settings", withAPIID(h.apiPutAlertSettings))
+	mux.HandleFunc("GET /api/v1/alert-settings", h.apiGetGlobalAlertSettings)
+	mux.HandleFunc("PUT /api/v1/alert-settings", h.apiPutGlobalAlertSettings)
 
 	mux.HandleFunc("GET /api/v1/templates", h.apiListTemplates)
 	mux.HandleFunc("POST /api/v1/templates", h.apiCreateTemplate)

@@ -33,6 +33,7 @@ const (
 	CmdDeleteDestination = "delete_destination"
 	CmdAddDestination    = "add_destination"
 	CmdOAuthStart        = "oauth_start"
+	CmdServiceLogs       = "service_logs"
 )
 
 var allowedCommandTypes = map[string]bool{
@@ -55,6 +56,7 @@ var allowedCommandTypes = map[string]bool{
 	CmdDeleteDestination: true,
 	CmdAddDestination:    true,
 	CmdOAuthStart:        true,
+	CmdServiceLogs:       true,
 }
 
 // AllowedCommandTypes returns the whitelisted command types.
@@ -79,6 +81,7 @@ func AllowedCommandTypes() []string {
 		CmdDeleteDestination,
 		CmdAddDestination,
 		CmdOAuthStart,
+		CmdServiceLogs,
 	}
 }
 

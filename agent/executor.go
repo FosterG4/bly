@@ -106,6 +106,25 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		}
 		return res
 
+	case proto.CmdServiceLogs:
+		svc := fmt.Sprint(args["service"])
+		if !restartableServices[svc] {
+			res.Error = "service is not on the service allowlist"
+			res.FinishedAt = time.Now().UTC()
+			return res
+		}
+		lctx, lcancel := context.WithTimeout(ctx, 20*time.Second)
+		cmdOut, lerr := exec.CommandContext(lctx, "journalctl", "-u", svc, "-n", "50", "--no-pager", "--no-hostname").CombinedOutput()
+		lcancel()
+		res.Output = truncate("journalctl -u "+svc+" -n 50\n"+string(cmdOut), 16<<10)
+		res.FinishedAt = time.Now().UTC()
+		if lerr != nil {
+			res.Error = "journalctl -u " + svc + ": " + lerr.Error()
+			return res
+		}
+		res.Status = "succeeded"
+		return res
+
 	case proto.CmdRunJob:
 		job := fmt.Sprint(args["job_name"])
 		if job == "" || job == "<nil>" {

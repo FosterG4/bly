@@ -221,12 +221,39 @@ function fmtUptime(sec?: number): string {
   return `${Math.floor(sec / 86400)}d ${Math.floor((sec % 86400) / 3600)}h`;
 }
 
-function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }) {
+function ServicesTab({ server, canAdmin, canWrite }: { server: Server; canAdmin: boolean; canWrite: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['services', server.id], queryFn: () => api.serverServices(server.id), refetchInterval: 10000 });
   const inc = useQuery({ queryKey: ['incidents', 'open', server.id], queryFn: () => api.incidents({ state: 'open', server_id: server.id }), refetchInterval: 10000 });
   const [restartSvc, setRestartSvc] = React.useState<string | null>(null);
   const [actionErr, setActionErr] = React.useState('');
+  const [logsFor, setLogsFor] = React.useState<string | null>(null);
+  const [logsCmdId, setLogsCmdId] = React.useState<string | null>(null);
+  const logsCmd = useQuery({
+    queryKey: ['service-logs', server.id, logsCmdId],
+    queryFn: async () => {
+      const res = await api.commands(server.id);
+      return res.commands.find((c) => c.id === logsCmdId) ?? null;
+    },
+    enabled: !!logsCmdId,
+    refetchInterval: (q) => {
+      const st = q.state.data?.status;
+      return st && !['pending', 'dispatched', 'awaiting_confirm'].includes(st) ? false : 1000;
+    },
+  });
+  const logsMut = useMutation({
+    mutationFn: async (svc: string) => {
+      const res = await api.createCommand(server.id, { type: 'service_logs', service: svc });
+      return res.command;
+    },
+    onSuccess: (cmd, svc) => {
+      setActionErr('');
+      setLogsFor(svc);
+      setLogsCmdId(cmd.id);
+    },
+    onError: (e) => setActionErr(e instanceof ApiError ? e.message : 'Could not read service logs'),
+  });
+  const closeLogs = () => { setLogsFor(null); setLogsCmdId(null); };
   const watchMut = useMutation({
     mutationFn: (v: { services: string[]; autoRestart: string[] }) => api.setServiceWatch(server.id, v.services, v.autoRestart),
     onSuccess: () => {
@@ -362,13 +389,20 @@ function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }
                         />
                       </td>
                       <td className="px-3 py-2">
-                        {canAdmin && RESTARTABLE.has(d.name) ? (
-                          <Button size="sm" variant="outline" disabled={!server.last_seen_at || restartMut.isPending} onClick={() => setRestartSvc(d.name)}>
-                            <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restart
-                          </Button>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">{RESTARTABLE.has(d.name) ? 'admin only' : 'read-only'}</span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {canWrite && RESTARTABLE.has(d.name) && (
+                            <Button size="sm" variant="ghost" disabled={!server.last_seen_at || logsMut.isPending} onClick={() => logsMut.mutate(d.name)}>
+                              Logs
+                            </Button>
+                          )}
+                          {canAdmin && RESTARTABLE.has(d.name) ? (
+                            <Button size="sm" variant="outline" disabled={!server.last_seen_at || restartMut.isPending} onClick={() => setRestartSvc(d.name)}>
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Restart
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">{RESTARTABLE.has(d.name) ? 'admin only' : 'read-only'}</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -378,6 +412,31 @@ function ServicesTab({ server, canAdmin }: { server: Server; canAdmin: boolean }
           </div>
         </CardContent>
       </Card>
+      {logsFor && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Logs — {logsFor} (last 50 lines)</CardTitle>
+              <CardDescription>Read with journalctl -u {logsFor} -n 50 through the signed read-only command channel.</CardDescription>
+            </div>
+            <Button size="sm" variant="ghost" onClick={closeLogs}>Close</Button>
+          </CardHeader>
+          <CardContent>
+            {logsCmd.isLoading || (logsCmd.data && ['pending', 'dispatched'].includes(logsCmd.data.status)) ? (
+              <LoadingBlock label="Reading service logs…" />
+            ) : logsCmd.isError ? (
+              <ErrorState message={logsCmd.error instanceof Error ? logsCmd.error.message : 'Could not load logs'} onRetry={() => void logsCmd.refetch()} />
+            ) : logsCmd.data ? (
+              <div className="space-y-2">
+                {logsCmd.data.error && <Notice tone="err">{logsCmd.data.error}</Notice>}
+                <Pre text={logsCmd.data.output || '(no log output)'} />
+              </div>
+            ) : (
+              <EmptyState title="Log output not available yet" description="The agent has not reported the command result." />
+            )}
+          </CardContent>
+        </Card>
+      )}
       {restartSvc && (
         <ConfirmActionDialog
           open={!!restartSvc}
@@ -1248,7 +1307,7 @@ export function ServerDetail({ id }: { id: string }) {
 
       {tab === 'monitoring' && <MonitoringTab server={s} runs={detail.data?.runs ?? []} />}
 
-      {tab === 'services' && <ServicesTab server={s} canAdmin={isAdmin} />}
+      {tab === 'services' && <ServicesTab server={s} canAdmin={isAdmin} canWrite={(me?.user.role ?? '') !== 'viewer'} />}
 
       {tab === 'users' && <UsersTab server={s} canWrite={canOperate} onViewBackups={() => setTab('inventory')} />}
 

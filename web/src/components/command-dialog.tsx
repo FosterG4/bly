@@ -34,6 +34,7 @@ const COMMAND_LABELS: Record<string, string> = {
   update: 'Update Backuply (destructive)',
   save_job: 'Save job (use the Jobs tab New / Edit / Clone form)',
   restart_service: 'Restart service (destructive, admin allowlist)',
+  service_logs: 'Read last 50 service log lines (read-only)',
 };
 
 export function CommandDialog({
@@ -123,7 +124,7 @@ export function CommandDialog({
     } else if (type === 'apply_template') {
       if (!templateId) return setError('Template is required');
       input.template_id = templateId;
-    } else if (type === 'restart_service') {
+    } else if (type === 'restart_service' || type === 'service_logs') {
       if (!RESTARTABLE.includes(service)) return setError('Choose an allowlisted service');
       input.service = service;
     } else if (type === 'test_destination' || type === 'delete_destination') {
@@ -151,7 +152,7 @@ export function CommandDialog({
             {type === 'save_job' && (
               <Notice tone="info">Use the <strong>Jobs</strong> tab → <strong>New job</strong> / <strong>Edit</strong> / <strong>Clone</strong> — the job form carries the full validated job spec.</Notice>
             )}
-            {type === 'restart_service' && (
+            {(type === 'restart_service' || type === 'service_logs') && (
               <div>
                 <Label htmlFor="cmd-svc">Service</Label>
                 <Select id="cmd-svc" value={service} onChange={(e) => setService(e.target.value)}>
@@ -160,7 +161,9 @@ export function CommandDialog({
                   ))}
                 </Select>
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Admin-only allowlist. Restart is queued as awaiting confirm, run with <code>systemctl restart &lt;service&gt;</code> and audited.
+                  {type === 'restart_service'
+                    ? 'Admin-only allowlist. Restart is queued as awaiting confirm, run with systemctl restart <service> and audited.'
+                    : 'Read-only: runs journalctl -u <service> -n 50 on the server. No changes are made.'}
                 </p>
               </div>
             )}
