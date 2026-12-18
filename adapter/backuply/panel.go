@@ -149,12 +149,16 @@ func (p *panelBridge) postForm(ctx context.Context, query string, form url.Value
 // panel embeds on act=backup_servers. Values may contain credentials; the
 // caller must never log or return them.
 func parseBackupServersJS(page string) (map[string]map[string]any, error) {
-	idx := regexp.MustCompile(`backup_servers\s*=\s*\{`).FindStringIndex(page)
-	if idx == nil {
+	loc := regexp.MustCompile(`backup_servers\s*=\s*`).FindStringIndex(page)
+	if loc == nil {
 		return nil, errors.New("backuply: backup servers data not found in panel page")
 	}
-	start := idx[1] - 1
-	dec := json.NewDecoder(strings.NewReader(page[start:]))
+	rest := strings.TrimLeft(page[loc[1]:], " \t\r\n")
+	if strings.HasPrefix(rest, "[]") {
+		// PHP json_encode renders an empty destination map as [].
+		return map[string]map[string]any{}, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(rest))
 	dec.UseNumber()
 	var out map[string]map[string]any
 	if err := dec.Decode(&out); err != nil {
@@ -290,8 +294,13 @@ func parseBackupServersPage(page []byte) (map[string]json.RawMessage, bool) {
 	if loc == nil {
 		return nil, false
 	}
+	rest := strings.TrimLeft(string(page[loc[1]:]), " \t\r\n")
+	if strings.HasPrefix(rest, "[]") {
+		// PHP json_encode renders an empty destination map as [].
+		return map[string]json.RawMessage{}, true
+	}
 	var list map[string]json.RawMessage
-	dec := json.NewDecoder(strings.NewReader(string(page[loc[1]:])))
+	dec := json.NewDecoder(strings.NewReader(rest))
 	if err := dec.Decode(&list); err != nil {
 		return nil, false
 	}

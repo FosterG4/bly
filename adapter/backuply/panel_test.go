@@ -14,4 +14,11 @@ func TestParseBackupServersPage(t *testing.T) {
 	if _, ok := parseBackupServersPage([]byte("<html>no list</html>")); ok {
 		t.Error("missing list should not parse")
 	}
+	empty, ok := parseBackupServersPage([]byte("<script>var backup_servers = [];</script>"))
+	if !ok || len(empty) != 0 {
+		t.Errorf("empty [] list should parse as empty map: ok=%v len=%d", ok, len(empty))
+	}
+	if m, err := parseBackupServersJS("var backup_servers = [];"); err != nil || len(m) != 0 {
+		t.Errorf("parseBackupServersJS empty []: err=%v len=%d", err, len(m))
+	}
 }
