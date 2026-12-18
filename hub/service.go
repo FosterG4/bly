@@ -417,7 +417,7 @@ func (h *Hub) svcIssueBundle(ctx context.Context, u *User, serverID, hubURLOverr
 	if err != nil {
 		return agentBundle{}, err
 	}
-	if _, err := h.store.pool.Exec(ctx, `UPDATE servers SET enroll_token_hash=$2, agent_cert_serial=$3, updated_at=now() WHERE id=$1`, serverID, hash, serial); err != nil {
+	if _, err := h.store.pool.Exec(ctx, `UPDATE servers SET enroll_token_hash=$2, agent_cert_serial=$3, enroll_token_expires_at=now() + make_interval(secs => $4), updated_at=now() WHERE id=$1`, serverID, hash, serial, h.installTTL.Seconds()); err != nil {
 		return agentBundle{}, err
 	}
 	h.svcAudit(ctx, u, "agent_bundle_issued", "server", serverID, map[string]any{"name": srv.Name})
@@ -921,8 +921,8 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 	}
 	var id string
 	err = h.store.pool.QueryRow(ctx, `
-		INSERT INTO commands(server_id, type, args, status, confirmed, requested_by)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING id::text`,
+		INSERT INTO commands(server_id, type, args, status, confirmed, confirmed_at, requested_by)
+		VALUES ($1,$2,$3,$4,$5,CASE WHEN $5 THEN now() ELSE NULL END,$6) RETURNING id::text`,
 		serverID, typ, rawArgs, status, !destructive, requestedBy).Scan(&id)
 	if err != nil {
 		return Command{}, err
@@ -942,7 +942,7 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 func (h *Hub) svcConfirmCommand(ctx context.Context, u *User, cmdID string) error {
 	var serverID string
 	err := h.store.pool.QueryRow(ctx, `
-		UPDATE commands SET status='pending', confirmed=true
+		UPDATE commands SET status='pending', confirmed=true, confirmed_at=now()
 		WHERE id=$1 AND status='awaiting_confirm' AND created_at > now() - make_interval(secs => $2)
 		RETURNING server_id::text`, cmdID, h.commandTTL.Seconds()).Scan(&serverID)
 	if errors.Is(err, pgxNoRows) {

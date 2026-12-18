@@ -215,7 +215,7 @@ func (h *Hub) handleAgentEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE servers SET agent_cert_serial = $2, enroll_token_hash = NULL,
+		UPDATE servers SET agent_cert_serial = $2, enroll_token_hash = NULL, enroll_token_expires_at = NULL,
 			install_status = 'enrolled', install_message = 'agent enrolled; waiting for first sync',
 			install_step_at = now(), updated_at = now()
 		WHERE id = $1`, serverID, serial); err != nil {

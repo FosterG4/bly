@@ -62,21 +62,29 @@ func main() {
 	if err != nil {
 		log.Fatalf("agent: %v", err)
 	}
+	// Rotate the client certificate before it expires so no reinstall/bundle
+	// is needed; the hub revokes the old serial immediately.
+	{
+		rctx, rcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		client = rotateAgentCertIfNeeded(rctx, cfgFile, cfg, client)
+		rcancel()
+	}
 	adapter := buildAdapter(cfg)
 	exec := &Executor{adapter: adapter, serverID: cfg.ServerID, client: client}
+	seen := loadSeenStore(cfgFile + ".seen.json")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	log.Printf("[agent] server_id=%s hub=%s version=%s fake=%v", cfg.ServerID, cfg.HubURL, agentVersion, cfg.FakeMode)
 	if *once {
-		if err := runOnce(ctx, cfg, client, adapter, exec); err != nil {
+		if err := runOnce(ctx, cfg, client, adapter, exec, seen); err != nil {
 			log.Fatalf("agent: %v", err)
 		}
 		return
 	}
 	go runMetricsLoop(ctx, cfg, client)
-	runLoop(ctx, cfg, client, adapter, exec)
+	runLoop(ctx, cfg, client, adapter, exec, seen)
 }
 
 func buildAdapter(cfg *Config) backuply.Adapter {
@@ -102,11 +110,11 @@ func buildAdapter(cfg *Config) backuply.Adapter {
 	})
 }
 
-func runLoop(ctx context.Context, cfg *Config, client *HubClient, adapter backuply.Adapter, exec *Executor) {
+func runLoop(ctx context.Context, cfg *Config, client *HubClient, adapter backuply.Adapter, exec *Executor, seen *seenStore) {
 	poll := time.Duration(cfg.PollSeconds) * time.Second
 	backoff := time.Second
 	for {
-		resp, err := syncCycle(ctx, cfg, client, adapter, exec)
+		resp, err := syncCycle(ctx, cfg, client, adapter, exec, seen)
 		if err != nil {
 			log.Printf("[agent] sync failed: %v (retry in %s)", err, backoff)
 			select {
@@ -134,12 +142,12 @@ func runLoop(ctx context.Context, cfg *Config, client *HubClient, adapter backup
 	}
 }
 
-func runOnce(ctx context.Context, cfg *Config, client *HubClient, adapter backuply.Adapter, exec *Executor) error {
-	_, err := syncCycle(ctx, cfg, client, adapter, exec)
+func runOnce(ctx context.Context, cfg *Config, client *HubClient, adapter backuply.Adapter, exec *Executor, seen *seenStore) error {
+	_, err := syncCycle(ctx, cfg, client, adapter, exec, seen)
 	return err
 }
 
-func syncCycle(ctx context.Context, cfg *Config, client *HubClient, adapter backuply.Adapter, exec *Executor) (*proto.SyncResponse, error) {
+func syncCycle(ctx context.Context, cfg *Config, client *HubClient, adapter backuply.Adapter, exec *Executor, seen *seenStore) (*proto.SyncResponse, error) {
 	cycleCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
@@ -174,6 +182,17 @@ func syncCycle(ctx context.Context, cfg *Config, client *HubClient, adapter back
 			Status: "rejected", ExitCode: -1, Error: "command failed signature or whitelist verification",
 			StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(),
 		})
+	}
+	if seen != nil {
+		fresh, repeated := seen.claim(valid)
+		for _, dup := range repeated {
+			log.Printf("[agent] rejected repeated command %s type=%s", dup.ID, dup.Type)
+			_ = client.ReportResult(ctx, dup.ID, proto.CommandResultRequest{
+				Status: "rejected", ExitCode: -1, Error: "command already executed or expired in replay window",
+				StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(),
+			})
+		}
+		valid = fresh
 	}
 	for _, cmd := range valid {
 		log.Printf("[agent] executing signed command %s type=%s", cmd.ID, cmd.Type)

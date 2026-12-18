@@ -42,10 +42,10 @@ type Incident struct {
 var watchServiceRe = regexp.MustCompile(`^[a-z0-9][a-z0-9@._-]{0,63}$`)
 
 // startIncidentLoop evaluates service and server reachability every 10 s.
-func startIncidentLoop(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, stuckAfter time.Duration) {
+func startIncidentLoop(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, stuckAfter time.Duration, probePort int) {
 	go func() {
 		eval := func() {
-			if err := evaluateIncidents(ctx, pool, heartbeatAfter, stuckAfter, time.Now().UTC()); err != nil {
+			if err := evaluateIncidents(ctx, pool, heartbeatAfter, stuckAfter, probePort, time.Now().UTC()); err != nil {
 				log.Printf("[incidents] %v", err)
 			}
 		}
@@ -75,7 +75,7 @@ type incidentServer struct {
 // minute).
 const serviceCheckInterval = 10 * time.Second
 
-func evaluateIncidents(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, stuckAfter time.Duration, now time.Time) error {
+func evaluateIncidents(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, stuckAfter time.Duration, probePort int, now time.Time) error {
 	srows, err := pool.Query(ctx, `SELECT id::text, name, COALESCE(hostname,''), status, last_seen_at, tasks FROM servers WHERE status <> 'disabled'`)
 	if err != nil {
 		return err
@@ -140,14 +140,17 @@ func evaluateIncidents(ctx context.Context, pool *pgxpool.Pool, heartbeatAfter, 
 			// confirmed server failure.
 			kind, sev, reason := "agent_offline", "warn", ""
 			probe := "no hostname configured to probe"
-			if s.host != "" {
-				conn, derr := net.DialTimeout("tcp", net.JoinHostPort(s.host, "22"), 2*time.Second)
+			if probePort <= 0 {
+				probe = "reachability probe disabled"
+			} else if s.host != "" {
+				portStr := strconv.Itoa(probePort)
+				conn, derr := net.DialTimeout("tcp", net.JoinHostPort(s.host, portStr), 2*time.Second)
 				if derr == nil {
 					_ = conn.Close()
-					probe = "TCP port 22 reachable"
+					probe = "TCP port " + portStr + " reachable"
 				} else {
 					kind, sev = "server_down", "error"
-					probe = "TCP port 22 unreachable (server down or firewall blocks the probe)"
+					probe = "TCP port " + portStr + " unreachable (server down or firewall blocks the probe)"
 				}
 			}
 			silent := "agent has never reported"

@@ -168,13 +168,19 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/users/{id}", withAPIID(h.apiDeleteUser))
 	mux.HandleFunc("POST /api/v1/users/{id}/password", withAPIID(h.apiChangeUserPassword))
 	mux.HandleFunc("POST /api/v1/auth/password", h.apiChangeOwnPassword)
+	mux.HandleFunc("GET /api/v1/auth/totp/status", h.apiTOTPStatus)
+	mux.HandleFunc("POST /api/v1/auth/totp/setup", h.apiTOTPSetup)
+	mux.HandleFunc("POST /api/v1/auth/totp/enable", h.apiTOTPEnable)
+	mux.HandleFunc("POST /api/v1/auth/totp/disable", h.apiTOTPDisable)
 }
 
 // ---------- auth ----------
 
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	TotpCode     string `json:"totp_code,omitempty"`
+	RecoveryCode string `json:"recovery_code,omitempty"`
 }
 
 func (h *Hub) apiLogin(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +212,44 @@ func (h *Hub) apiLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	// Two-factor for accounts that enabled TOTP (admins).
+	usedRecovery := false
+	var totpEnabled bool
+	var sealedSecret string
+	if qerr := h.store.pool.QueryRow(r.Context(), `SELECT totp_enabled, totp_secret FROM users WHERE id=$1`, id).Scan(&totpEnabled, &sealedSecret); qerr == nil && totpEnabled {
+		if strings.TrimSpace(req.TotpCode) == "" && strings.TrimSpace(req.RecoveryCode) == "" {
+			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":         apiError{Code: "totp_required", Message: "two-factor authentication code required"},
+				"totp_required": true,
+			})
+			return
+		}
+		ok := false
+		if rc := strings.TrimSpace(req.RecoveryCode); rc != "" {
+			tag, rerr := h.store.pool.Exec(r.Context(), `UPDATE user_recovery_codes SET used_at=now() WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL`, id, hashRecoveryCode(rc))
+			if rerr == nil && tag.RowsAffected() == 1 {
+				ok = true
+				usedRecovery = true
+			}
+		} else {
+			secret := ""
+			if len(h.store.kek) == 32 {
+				if plain, _, oerr := openSecret(h.store.kek, "totp:"+id, sealedSecret); oerr == nil {
+					secret = string(plain)
+				}
+			}
+			ok = secret != "" && verifyTOTP(secret, req.TotpCode, time.Now())
+		}
+		if !ok {
+			h.limiter.fail(ipKey, now)
+			h.limiter.fail(userKey, now)
+			h.svcAudit(r.Context(), nil, "login_failed", "user", "", map[string]any{"username": req.Username, "ip": ip, "reason": "totp"})
+			writeAPIJSON(w, http.StatusUnauthorized, map[string]any{
+				"error": apiError{Code: "invalid_totp", Message: "invalid two-factor or recovery code"},
+			})
+			return
+		}
+	}
 	h.limiter.reset(userKey)
 	tok, err := h.createSession(r.Context(), id, ip, r.UserAgent())
 	if err != nil {
@@ -214,7 +258,7 @@ func (h *Hub) apiLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	setSessionCookie(w, tok)
 	u := &User{ID: id, Username: strings.TrimSpace(req.Username), Role: role}
-	h.svcAudit(r.Context(), u, "login", "user", id, map[string]any{"ip": ip})
+	h.svcAudit(r.Context(), u, "login", "user", id, map[string]any{"ip": ip, "totp": totpEnabled, "recovery_code": usedRecovery})
 	writeAPIJSON(w, 200, map[string]any{"user": u})
 }
 
@@ -1284,4 +1328,160 @@ func hideOAuthOutputs(cmds []Command, admin bool) {
 			}
 		}
 	}
+}
+
+// ---------- TOTP two-factor (admin accounts) ----------
+
+func (h *Hub) apiTOTPStatus(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	var enabled bool
+	if err := h.store.pool.QueryRow(r.Context(), `SELECT totp_enabled FROM users WHERE id=$1`, u.ID).Scan(&enabled); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeAPIJSON(w, 200, map[string]any{"totp_enabled": enabled, "role": u.Role})
+}
+
+func (h *Hub) apiTOTPSetup(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	if !roleCanAdmin(u.Role) {
+		writeAPIError(w, errForbidden("admin role required for two-factor setup"))
+		return
+	}
+	if len(h.store.kek) != 32 {
+		writeAPIError(w, errBadRequest("totp_unavailable", "GBACKUP_KEK is required to store TOTP secrets"))
+		return
+	}
+	secret, err := generateTOTPSecret()
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	sealed, err := sealSecret(h.store.kek, "totp:"+u.ID, []byte(secret))
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if _, err := h.store.pool.Exec(r.Context(), `UPDATE users SET totp_secret=$2, totp_enabled=false, updated_at=now() WHERE id=$1`, u.ID, sealed); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	_, _ = h.store.pool.Exec(r.Context(), `DELETE FROM user_recovery_codes WHERE user_id=$1`, u.ID)
+	writeAPIJSON(w, 200, map[string]any{
+		"secret":       secret,
+		"otpauth_url":  totpProvisioningURL(u.Username, secret),
+		"totp_enabled": false,
+	})
+}
+
+func (h *Hub) apiTOTPEnable(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	if !roleCanAdmin(u.Role) {
+		writeAPIError(w, errForbidden("admin role required for two-factor setup"))
+		return
+	}
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := decodeAPIBody(r, &req); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	var sealed string
+	if err := h.store.pool.QueryRow(r.Context(), `SELECT totp_secret FROM users WHERE id=$1`, u.ID).Scan(&sealed); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	secret := ""
+	if len(h.store.kek) == 32 {
+		if plain, _, oerr := openSecret(h.store.kek, "totp:"+u.ID, sealed); oerr == nil {
+			secret = string(plain)
+		}
+	}
+	if secret == "" || !verifyTOTP(secret, req.Code, time.Now()) {
+		writeAPIError(w, errBadRequest("invalid_totp", "invalid authenticator code"))
+		return
+	}
+	codes, err := generateRecoveryCodes()
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	tx, err := h.store.pool.Begin(r.Context())
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+	if _, err := tx.Exec(r.Context(), `UPDATE users SET totp_enabled=true, updated_at=now() WHERE id=$1`, u.ID); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM user_recovery_codes WHERE user_id=$1`, u.ID); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	for _, c := range codes {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO user_recovery_codes(user_id, code_hash) VALUES ($1,$2)`, u.ID, hashRecoveryCode(c)); err != nil {
+			writeAPIError(w, err)
+			return
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	h.svcAudit(r.Context(), u, "totp_enabled", "user", u.ID, nil)
+	writeAPIJSON(w, 200, map[string]any{"totp_enabled": true, "recovery_codes": codes})
+}
+
+func (h *Hub) apiTOTPDisable(w http.ResponseWriter, r *http.Request) {
+	u := requestUser(r)
+	if !roleCanAdmin(u.Role) {
+		writeAPIError(w, errForbidden("admin role required"))
+		return
+	}
+	var req struct {
+		Password     string `json:"password"`
+		Code         string `json:"code"`
+		RecoveryCode string `json:"recovery_code"`
+	}
+	if err := decodeAPIBody(r, &req); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	var hash, sealed string
+	var enabled bool
+	if err := h.store.pool.QueryRow(r.Context(), `SELECT password_hash, totp_enabled, totp_secret FROM users WHERE id=$1`, u.ID).Scan(&hash, &enabled, &sealed); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	if !enabled {
+		writeAPIJSON(w, 200, map[string]any{"totp_enabled": false})
+		return
+	}
+	if !verifyPassword(req.Password, hash) {
+		writeAPIError(w, &apiError{Status: 401, Code: "invalid_credentials", Message: "password is incorrect"})
+		return
+	}
+	ok := false
+	if rc := strings.TrimSpace(req.RecoveryCode); rc != "" {
+		tag, rerr := h.store.pool.Exec(r.Context(), `UPDATE user_recovery_codes SET used_at=now() WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL`, u.ID, hashRecoveryCode(rc))
+		ok = rerr == nil && tag.RowsAffected() == 1
+	} else if len(h.store.kek) == 32 {
+		if plain, _, oerr := openSecret(h.store.kek, "totp:"+u.ID, sealed); oerr == nil {
+			ok = verifyTOTP(string(plain), req.Code, time.Now())
+		}
+	}
+	if !ok {
+		writeAPIError(w, errBadRequest("invalid_totp", "invalid authenticator or recovery code"))
+		return
+	}
+	if _, err := h.store.pool.Exec(r.Context(), `UPDATE users SET totp_enabled=false, totp_secret='', updated_at=now() WHERE id=$1`, u.ID); err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	_, _ = h.store.pool.Exec(r.Context(), `DELETE FROM user_recovery_codes WHERE user_id=$1`, u.ID)
+	h.svcAudit(r.Context(), u, "totp_disabled", "user", u.ID, nil)
+	writeAPIJSON(w, 200, map[string]any{"totp_enabled": false})
 }

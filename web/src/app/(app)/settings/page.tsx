@@ -149,6 +149,131 @@ function ChangePasswordCard() {
   );
 }
 
+function TotpCard() {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const isAdmin = me?.user.role === 'admin';
+  const status = useQuery({ queryKey: ['totp-status'], queryFn: () => api.totpStatus(), enabled: isAdmin });
+  const [setupData, setSetupData] = React.useState<{ secret: string; otpauth_url: string } | null>(null);
+  const [code, setCode] = React.useState('');
+  const [recovery, setRecovery] = React.useState<string[]>([]);
+  const [pw, setPw] = React.useState('');
+  const [disableCode, setDisableCode] = React.useState('');
+  const [err, setErr] = React.useState('');
+  const setup = useMutation({
+    mutationFn: () => api.totpSetup(),
+    onSuccess: (d) => {
+      setSetupData({ secret: d.secret, otpauth_url: d.otpauth_url });
+      setErr('');
+      setRecovery([]);
+    },
+    onError: (e) => setErr(errMessage(e, 'Could not start two-factor setup')),
+  });
+  const enable = useMutation({
+    mutationFn: () => api.totpEnable(code.trim()),
+    onSuccess: (d) => {
+      setRecovery(d.recovery_codes);
+      setSetupData(null);
+      setCode('');
+      setErr('');
+      void qc.invalidateQueries({ queryKey: ['totp-status'] });
+      toast.success('Two-factor authentication enabled. Save the recovery codes now.');
+    },
+    onError: (e) => setErr(errMessage(e, 'Could not enable two-factor authentication')),
+  });
+  const disable = useMutation({
+    mutationFn: () => api.totpDisable({ password: pw, code: disableCode.trim() }),
+    onSuccess: () => {
+      setPw('');
+      setDisableCode('');
+      setErr('');
+      setRecovery([]);
+      void qc.invalidateQueries({ queryKey: ['totp-status'] });
+      toast.success('Two-factor authentication disabled');
+    },
+    onError: (e) => setErr(errMessage(e, 'Could not disable two-factor authentication')),
+  });
+  if (!isAdmin) return null;
+  const enabled = status.data?.totp_enabled ?? false;
+  return (
+    <Card>
+      <CardHeader>
+        <div>
+          <CardTitle>Two-factor authentication (TOTP)</CardTitle>
+          <CardDescription>
+            Admin accounts can require a 6-digit authenticator code at sign-in. Recovery codes are shown once.
+          </CardDescription>
+        </div>
+        <KeyRound className="h-4 w-4 text-muted-foreground" aria-hidden />
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {err && <Notice tone="err">{err}</Notice>}
+        {recovery.length > 0 && (
+          <Notice tone="warn">
+            <strong>Save these recovery codes now — they are shown only once.</strong>
+            <div className="mt-2 grid grid-cols-2 gap-1 font-mono text-xs sm:grid-cols-4">
+              {recovery.map((c) => (
+                <span key={c}>{c}</span>
+              ))}
+            </div>
+          </Notice>
+        )}
+        {status.isLoading && <LoadingBlock label="Checking two-factor status…" />}
+        {!status.isLoading && enabled && (
+          <>
+            <p className="text-sm">
+              Status: <Badge tone="ok">enabled</Badge>
+            </p>
+            <div className="grid max-w-md gap-2 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="totp-disable-pw">Password</Label>
+                <Input id="totp-disable-pw" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
+              </div>
+              <div>
+                <Label htmlFor="totp-disable-code">Authenticator code</Label>
+                <Input id="totp-disable-code" value={disableCode} onChange={(e) => setDisableCode(e.target.value)} placeholder="000000" inputMode="numeric" autoComplete="one-time-code" />
+              </div>
+            </div>
+            <Button variant="destructive" onClick={() => disable.mutate()} disabled={disable.isPending || !pw || !disableCode}>
+              {disable.isPending && <Spinner />} Disable two-factor
+            </Button>
+          </>
+        )}
+        {!status.isLoading && !enabled && (
+          <>
+            <p className="text-sm">
+              Status: <Badge tone="muted">disabled</Badge>
+            </p>
+            {!setupData && (
+              <Button onClick={() => setup.mutate()} disabled={setup.isPending}>
+                {setup.isPending && <Spinner />} Set up two-factor
+              </Button>
+            )}
+            {setupData && (
+              <div className="space-y-2">
+                <Notice tone="info">
+                  Add this secret to your authenticator app (Google Authenticator, 1Password, Authy…), then enter the 6-digit code.
+                  <div className="mt-2 break-all font-mono text-xs">{setupData.secret}</div>
+                  <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{setupData.otpauth_url}</div>
+                </Notice>
+                <div className="flex max-w-md items-end gap-2">
+                  <div className="flex-1">
+                    <Label htmlFor="totp-enable-code">Authenticator code</Label>
+                    <Input id="totp-enable-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="000000" inputMode="numeric" autoComplete="one-time-code" />
+                  </div>
+                  <Button onClick={() => enable.mutate()} disabled={enable.isPending || code.trim().length !== 6}>
+                    {enable.isPending && <Spinner />} Enable
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function AccountSection() {
   const { me } = useAuth();
   const rows: [string, string][] = [
@@ -180,6 +305,7 @@ function AccountSection() {
         </CardContent>
       </Card>
       <ChangePasswordCard />
+      <TotpCard />
     </div>
   );
 }

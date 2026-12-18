@@ -193,6 +193,14 @@ PY
 is "enrolled certificate syncs" "$(sync "$W/enr")" 200
 is "install.sh uninstall path exists" "$(curl -sk $H/install.sh | grep -c -- '--uninstall) MODE="uninstall"')" 1
 is "installer writes local uninstall helper" "$(curl -sk $H/install.sh | grep -q 'cat > /usr/local/bin/gbackup-agent-uninstall' && echo present)" present
+# Bootstrap bundle tokens expire.
+TRESP=$(api $J -d '{"name":"tokexp"}' $H/api/v1/servers)
+TE=$(echo "$TRESP" | jget 'd["server"]["id"]')
+BEXP=$(api -X POST $J -d '{}' $H/api/v1/servers/$TE/bundle)
+BTOK=$(echo "$BEXP" | jget 'd["token"]')
+q "update servers set enroll_token_expires_at=now()-interval '1 minute' where id='$TE'" >/dev/null
+is "expired bootstrap token refused" "$(code -H "X-Agent-Token: $BTOK" -d "$BODY" $H/agent/v1/sync)" 401
+q "delete from servers where id='$TE'" >/dev/null
 q "delete from servers where name in ('addsrv','tok1')" >/dev/null
 
 # ---- commands: confirmation flow, expiry, agent execution ----
@@ -217,6 +225,15 @@ api -X POST $J -d '{"type":"collect_state"}' $H/api/v1/servers/$S/commands >/dev
 q "update commands set created_at=now()-interval '2 days' where status='pending'" >/dev/null
 sync b >/dev/null
 is "expired command not delivered" "$(q "select status from commands where type='collect_state'")" pending
+# Destructive commands expire a few minutes after confirmation.
+is "destructive TTL create" "$(api -o /dev/null -w '%{http_code}' $J -d '{"type":"update"}' $H/api/v1/servers/$S/commands)" 201
+CT=$(q "select id from commands where type='update' and status='awaiting_confirm' order by created_at desc limit 1")
+is "destructive TTL confirm" "$(api -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/commands/$CT/confirm)" 200
+q "update commands set confirmed_at=now()-interval '10 minutes' where id='$CT'" >/dev/null
+sync b >/dev/null
+is "confirmed destructive command expires after TTL" "$(q "select status from commands where id='$CT'")" pending
+q "delete from commands where id='$CT'" >/dev/null
+
 # restore_check with a filename is an API/agent argument too
 is "restore_check with filename create" "$(api -o /dev/null -w '%{http_code}' $J -d '{"type":"restore_check","user":"alice","filename":"alice.tar.gz"}' $H/api/v1/servers/$S/commands)" 201
 
@@ -335,8 +352,54 @@ CM=$(q "select id from commands where server_id='$S' and status='dispatched' lim
 is "disabled agent result" "$(code --cert b.crt --key b.key -d '{"status":"succeeded"}' $H/agent/v1/commands/$CM/result)" 403
 is "enable server via patch" "$(api -X PATCH $J -d '{"disabled":false}' $H/api/v1/servers/$S -o /dev/null -w '%{http_code}')" 200
 is "bogus result status" "$(code --cert b.crt --key b.key -d '{"status":"pending"}' $H/agent/v1/commands/$CM/result)" 400
+# Certificate rotation without reinstall: old cert is revoked immediately.
+is "cert rotate requires client certificate" "$(code -X POST -d '{}' $H/agent/v1/cert/rotate)" 401
+ROT=$(curl -sk --cert b.crt --key b.key -X POST -d '{}' $H/agent/v1/cert/rotate)
+python3 - "$ROT" "$W/rot" <<'PYROT'
+import json, sys
+d = json.loads(sys.argv[1])
+open(sys.argv[2] + ".crt", "w").write(d["agent_cert_pem"])
+open(sys.argv[2] + ".key", "w").write(d["agent_key_pem"])
+PYROT
+is "old certificate revoked after rotation" "$(sync b)" 401
+is "rotated certificate accepted" "$(sync rot)" 200
+is "cert rotate audited" "$(q "select count(*) from audit_log where action='agent_cert_rotate'")" 1
 if q "TRUNCATE audit_log" >/dev/null 2>&1; then is "audit TRUNCATE blocked" "allowed" "blocked"; else is "audit TRUNCATE blocked" "blocked" "blocked"; fi
 if q "DELETE FROM audit_log" >/dev/null 2>&1; then is "audit DELETE blocked" "allowed" "blocked"; else is "audit DELETE blocked" "blocked" "blocked"; fi
+# ---- TOTP two-factor for admins ----
+totp(){ python3 - "$1" <<'PYTOTP'
+import base64, hmac, hashlib, struct, sys, time
+secret = sys.argv[1].strip().upper()
+key = base64.b32decode(secret + "=" * ((8 - len(secret) % 8) % 8))
+h = hmac.new(key, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+o = h[-1] & 15
+print(str((struct.unpack(">I", h[o:o+4])[0] & 0x7fffffff) % 1000000).zfill(6))
+PYTOTP
+}
+apiT(){ curl -sk -c "$W/tjar" -b "$W/tjar" "$@"; }
+is "create second admin" "$(api -o /dev/null -w '%{http_code}' $J -d '{"username":"a2","password":"admin2-password-123","role":"admin"}' $H/api/v1/users)" 201
+is "admin2 login" "$(apiT -o /dev/null -w '%{http_code}' $J -d '{"username":"a2","password":"admin2-password-123"}' $H/api/v1/auth/login)" 200
+is "viewer cannot setup totp" "$(curl -sk -b "$W/vjar" -o /dev/null -w '%{http_code}' -X POST $J -d '{}' $H/api/v1/auth/totp/setup)" 403
+TSET=$(apiT -X POST $J -d '{}' $H/api/v1/auth/totp/setup)
+TSEC=$(echo "$TSET" | jget 'd["secret"]')
+is "totp setup returns otpauth url" "$(echo "$TSET" | jget 'd["otpauth_url"].startswith("otpauth://totp/")')" True
+is "totp enable wrong code 400" "$(apiT -o /dev/null -w '%{http_code}' $J -d '{"code":"000000"}' $H/api/v1/auth/totp/enable)" 400
+TCODE=$(totp "$TSEC")
+TEN=$(apiT $J -d "{\"code\":\"$TCODE\"}" $H/api/v1/auth/totp/enable)
+is "totp enable ok" "$(echo "$TEN" | jget 'd["totp_enabled"] and len(d["recovery_codes"])==8')" True
+REC=$(echo "$TEN" | jget 'd["recovery_codes"][0]')
+LOG=$(curl -sk $J -d '{"username":"a2","password":"admin2-password-123"}' $H/api/v1/auth/login)
+is "totp_required error code" "$(echo "$LOG" | jget 'd["error"]["code"]')" totp_required
+is "totp wrong code 401" "$(code $J -d '{"username":"a2","password":"admin2-password-123","totp_code":"000000"}' $H/api/v1/auth/login)" 401
+TCODE=$(totp "$TSEC")
+is "totp valid login 200" "$(apiT -o /dev/null -w '%{http_code}' $J -d "{\"username\":\"a2\",\"password\":\"admin2-password-123\",\"totp_code\":\"$TCODE\"}" $H/api/v1/auth/login)" 200
+apiT -X POST $J -d '{}' $H/api/v1/auth/logout >/dev/null
+is "recovery code login 200" "$(apiT -o /dev/null -w '%{http_code}' $J -d "{\"username\":\"a2\",\"password\":\"admin2-password-123\",\"recovery_code\":\"$REC\"}" $H/api/v1/auth/login)" 200
+apiT -X POST $J -d '{}' $H/api/v1/auth/logout >/dev/null
+is "used recovery code refused" "$(code $J -d "{\"username\":\"a2\",\"password\":\"admin2-password-123\",\"recovery_code\":\"$REC\"}" $H/api/v1/auth/login)" 401
+A2ID=$(api $H/api/v1/users | jget '[u["id"] for u in d["users"] if u["username"]=="a2"][0]')
+is "delete second admin cleanup" "$(api -o /dev/null -w '%{http_code}' -X DELETE $H/api/v1/users/$A2ID)" 200
+
 ADID=$(api $H/api/v1/users | jget '[u["id"] for u in d["users"] if u["username"]=="admin"][0]')
 is "last admin demote 409" "$(api -X PATCH $J -d '{"role":"viewer"}' $H/api/v1/users/$ADID -o /dev/null -w '%{http_code}')" 409
 is "self delete 400" "$(api -X DELETE $H/api/v1/users/$ADID -o /dev/null -w '%{http_code}')" 400

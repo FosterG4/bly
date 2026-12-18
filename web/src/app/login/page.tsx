@@ -11,6 +11,7 @@ import { BrandMark } from '@/components/brand';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
 import { Notice, Spinner } from '@/components/ui/feedback';
+import { ApiError } from '@/lib/api';
 
 const schema = z.object({
   username: z.string().min(1, 'Username is required'),
@@ -22,6 +23,10 @@ export default function LoginPage() {
   const { login, me } = useAuth();
   const router = useRouter();
   const [error, setError] = React.useState('');
+  const [totpRequired, setTotpRequired] = React.useState(false);
+  const [useRecovery, setUseRecovery] = React.useState(false);
+  const [totpCode, setTotpCode] = React.useState('');
+  const [recoveryCode, setRecoveryCode] = React.useState('');
   const [expired] = React.useState(
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('expired') === '1',
   );
@@ -38,12 +43,22 @@ export default function LoginPage() {
   const onSubmit = async (v: Values) => {
     setError('');
     try {
-      await login(v.username, v.password);
+      const extra = totpRequired
+        ? useRecovery
+          ? { recovery_code: recoveryCode.trim() }
+          : { totp_code: totpCode.trim() }
+        : undefined;
+      await login(v.username, v.password, extra);
       const next = new URLSearchParams(window.location.search).get('next');
       const safeNext = next && /^\/(?!\/)[A-Za-z0-9/_\-.?=&]*$/.test(next) && !next.includes('\\');
       router.replace(safeNext ? next : '/');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Sign in failed');
+      if (e instanceof ApiError && e.code === 'totp_required') {
+        setTotpRequired(true);
+        setError('');
+      } else {
+        setError(e instanceof Error ? e.message : 'Sign in failed');
+      }
     }
   };
 
@@ -115,6 +130,38 @@ export default function LoginPage() {
               <Input id="password" type="password" autoComplete="current-password" className="h-10" {...register('password')} />
               {errors.password && <p className="mt-1 text-xs text-danger">{errors.password.message}</p>}
             </div>
+            {totpRequired && (
+              <div>
+                <Label htmlFor="totp">{useRecovery ? 'Recovery code' : 'Two-factor code (6 digits)'}</Label>
+                {useRecovery ? (
+                  <Input
+                    id="totp"
+                    autoComplete="one-time-code"
+                    placeholder="XXXX-XXXX"
+                    className="h-10"
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value)}
+                  />
+                ) : (
+                  <Input
+                    id="totp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="000000"
+                    className="h-10"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="mt-1 text-xs text-muted-foreground underline"
+                  onClick={() => setUseRecovery((v) => !v)}
+                >
+                  {useRecovery ? 'Use authenticator code instead' : 'Use a recovery code instead'}
+                </button>
+              </div>
+            )}
             <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
               {isSubmitting ? <Spinner /> : <LogIn className="h-4 w-4" aria-hidden />}
               Sign in

@@ -88,8 +88,8 @@ function qs(params: Record<string, string | number | undefined | null>): string 
 }
 
 export const api = {
-  login: (username: string, password: string) =>
-    request<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  login: (username: string, password: string, extra?: { totp_code?: string; recovery_code?: string }) =>
+    request<{ user: User }>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password, ...(extra ?? {}) }) }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST', body: '{}' }),
   me: () => request<MeResponse>('/auth/me'),
   changeOwnPassword: (current_password: string, new_password: string) =>
@@ -97,6 +97,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ current_password, new_password }),
     }),
+
+  totpStatus: () => request<{ totp_enabled: boolean; role: string }>('/auth/totp/status'),
+  totpSetup: () =>
+    request<{ secret: string; otpauth_url: string; totp_enabled: boolean }>('/auth/totp/setup', {
+      method: 'POST',
+      body: '{}',
+    }),
+  totpEnable: (code: string) =>
+    request<{ totp_enabled: boolean; recovery_codes: string[] }>('/auth/totp/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  totpDisable: (body: { password: string; code?: string; recovery_code?: string }) =>
+    request<{ totp_enabled: boolean }>('/auth/totp/disable', { method: 'POST', body: JSON.stringify(body) }),
 
   overview: () => request<OverviewResponse>('/overview'),
   alerts: () => request<{ alerts: Alert[] }>('/alerts'),

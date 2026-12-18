@@ -24,3 +24,12 @@ func TestFastPollWindow(t *testing.T) {
 		t.Fatalf("expired fast poll = %d, want 60", got)
 	}
 }
+
+func TestParseProbePort(t *testing.T) {
+	cases := map[string]int{"": 22, "22": 22, "2222": 2222, "0": 0, "bad": 22, "70000": 22, "-1": 22}
+	for in, want := range cases {
+		if got := parseProbePort(in); got != want {
+			t.Errorf("parseProbePort(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

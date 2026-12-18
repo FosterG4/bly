@@ -45,9 +45,13 @@ type Adapter interface {
 
 // Real is the real Backuply adapter (CLI + optional API + read-only SQLite).
 type Real struct {
-	opts   Options
-	api    *APIClient
-	sqlite sqliteInspector
+	bridgeVerOnce sync.Once
+	bridgeVerOK   bool
+	bridgeVerText string
+	observedVer   string
+	opts          Options
+	api           *APIClient
+	sqlite        sqliteInspector
 
 	lastCheckAt  time.Time
 	lastCheckOk  bool
@@ -140,6 +144,7 @@ func (r *Real) CollectState(ctx context.Context) (proto.Report, error) {
 		if rep.Inventory.BackuplyVersion == "" {
 			rep.Inventory.BackuplyVersion = strings.TrimSpace(out)
 		}
+		r.observedVer = rep.Inventory.BackuplyVersion
 	} else {
 		warn("backuply -v failed: %v", err)
 	}

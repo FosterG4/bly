@@ -31,11 +31,18 @@ type panelBridge struct {
 	client *http.Client
 	tr     *http.Transport
 	base   string
+	// purge terminates the one-time WHM session created for this bridge. It is
+	// called exactly once by Close so the cpsess token dies as soon as the
+	// panel call finishes.
+	purge func()
 }
 
 // openPanelBridge creates a fresh WHM session and returns an authenticated
 // local client for the Backuply admin panel. Session URL/token stay in memory.
 func (r *Real) openPanelBridge(ctx context.Context) (*panelBridge, error) {
+	if err := r.ensureBridgeVersion(ctx); err != nil {
+		return nil, err
+	}
 	bin := r.opts.Whmapi1Bin
 	if bin == "" {
 		bin = "whmapi1"
@@ -49,8 +56,9 @@ func (r *Real) openPanelBridge(ctx context.Context) (*panelBridge, error) {
 			Result int `json:"result"`
 		} `json:"metadata"`
 		Data struct {
-			URL   string `json:"url"`
-			Token string `json:"cp_security_token"`
+			URL     string `json:"url"`
+			Token   string `json:"cp_security_token"`
+			Session string `json:"session"`
 		} `json:"data"`
 	}
 	if jerr := json.Unmarshal([]byte(out), &sess); jerr != nil || sess.Data.URL == "" || sess.Metadata.Result != 1 {
@@ -95,25 +103,58 @@ func (r *Real) openPanelBridge(ctx context.Context) (*panelBridge, error) {
 	loginReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sess.Data.URL, nil)
 	if err != nil {
 		tr.CloseIdleConnections()
+		r.purgeWHMSession(sess.Data.Session)
 		return nil, err
 	}
 	loginResp, err := client.Do(loginReq)
 	if err != nil {
 		tr.CloseIdleConnections()
+		r.purgeWHMSession(sess.Data.Session)
 		return nil, fmt.Errorf("backuply: WHM session login: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(loginResp.Body, 1<<20))
 	_ = loginResp.Body.Close()
 	if loginResp.StatusCode >= 400 {
 		tr.CloseIdleConnections()
+		r.purgeWHMSession(sess.Data.Session)
 		return nil, fmt.Errorf("backuply: WHM session login returned HTTP %d", loginResp.StatusCode)
 	}
 	prefix := strings.TrimSuffix(strings.TrimSuffix(startURL.Path, "/"), "/login")
 	base := "https://" + net.JoinHostPort(host, port) + prefix + "/cgi/backuply/index.php"
-	return &panelBridge{client: client, tr: tr, base: base}, nil
+	p := &panelBridge{client: client, tr: tr, base: base}
+	if sess.Data.Session != "" {
+		session := sess.Data.Session
+		p.purge = func() { r.purgeWHMSession(session) }
+	}
+	return p, nil
 }
 
-func (p *panelBridge) Close() { p.tr.CloseIdleConnections() }
+func (p *panelBridge) Close() {
+	p.tr.CloseIdleConnections()
+	if p.purge != nil {
+		fn := p.purge
+		p.purge = nil
+		fn()
+	}
+}
+
+var whmSessionNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:,+-]{8,256}$`)
+
+// purgeWHMSession deletes the WHM session created for one panel bridge call so
+// its cpsess token is invalid immediately afterwards. Best effort; errors are
+// ignored because the session also expires on its own (5 minutes).
+func (r *Real) purgeWHMSession(session string) {
+	if !whmSessionNameRe.MatchString(session) {
+		return
+	}
+	bin := r.opts.WhmPerlBin
+	if bin == "" {
+		bin = "/usr/local/cpanel/3rdparty/bin/perl"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, _ = r.opts.Exec(ctx, bin, "-I/usr/local/cpanel", "-e", `require Cpanel::Session; Cpanel::Session->new()->purge($ARGV[0], "gbackup-agent");`, "--", session)
+}
 
 func (p *panelBridge) get(ctx context.Context, query string) ([]byte, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.base+"?"+query, nil)

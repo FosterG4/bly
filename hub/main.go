@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/gbackup/gbackup/proto"
 )
 
 type Hub struct {
@@ -34,7 +36,10 @@ type Hub struct {
 	fastMu   sync.Mutex
 	fastPoll map[string]time.Time
 	// commandTTL is how long a command may wait to be confirmed or delivered.
-	commandTTL     time.Duration
+	commandTTL time.Duration
+	// destructiveTTL is how long a confirmed destructive command may wait to
+	// be delivered to the agent before it expires.
+	destructiveTTL time.Duration
 	version        string
 	trustedNets    []*net.IPNet
 	trustedOrigins []string
@@ -146,6 +151,7 @@ func main() {
 		agentBinaryPath: strings.TrimSpace(os.Getenv("GBACKUP_AGENT_BINARY")),
 	}
 	hub.commandTTL = envDur("GBACKUP_COMMAND_TTL", 24*time.Hour)
+	hub.destructiveTTL = envDur("GBACKUP_DESTRUCTIVE_COMMAND_TTL", 5*time.Minute)
 	hub.installTTL = envDur("GBACKUP_INSTALL_TOKEN_TTL", time.Hour)
 	if err := hub.ensureBootstrapAdmin(ctx, envOr("GBACKUP_ADMIN_USER", "admin"), os.Getenv("GBACKUP_ADMIN_PASSWORD")); err != nil {
 		log.Fatalf("auth: %v", err)
@@ -187,7 +193,7 @@ func main() {
 
 	// Background reconcile loop: recompute drift and evaluate alerts.
 	startMonitoring(ctx, pool)
-	startIncidentLoop(ctx, pool, hub.alerts.HeartbeatAfter, envDur("GBACKUP_STUCK_TASK_AFTER", 30*time.Minute))
+	startIncidentLoop(ctx, pool, hub.alerts.HeartbeatAfter, envDur("GBACKUP_STUCK_TASK_AFTER", 30*time.Minute), parseProbePort(os.Getenv("GBACKUP_OFFLINE_PROBE_PORT")))
 	go hub.reconcileLoop(ctx)
 
 	<-ctx.Done()
@@ -203,6 +209,7 @@ func (h *Hub) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /agent/v1/commands/{id}/result", withID(h.handleAgentCommandResult))
 	mux.HandleFunc("POST /agent/v1/enroll", h.handleAgentEnroll)
 	mux.HandleFunc("POST /agent/v1/install-report", h.handleAgentInstallReport)
+	mux.HandleFunc("POST /agent/v1/cert/rotate", h.handleAgentCertRotate)
 	mux.HandleFunc("POST /agent/v1/metrics", h.handleAgentMetrics)
 	mux.HandleFunc("POST /agent/v1/downloads/{id}", withID(h.handleAgentDownloadUpload))
 
@@ -233,8 +240,14 @@ func (h *Hub) reconcileLoop(ctx context.Context) {
 			// Drop commands that were never confirmed or delivered in time, so a
 			// server returning after days does not run stale instructions.
 			_, _ = h.store.pool.Exec(ctx, `
-				UPDATE commands SET status='failed', error='expired before it could be delivered', finished_at=now()
-				WHERE status IN ('pending','awaiting_confirm') AND created_at < now() - make_interval(secs => $1)`, h.commandTTL.Seconds())
+				UPDATE commands SET status='failed', error=CASE
+					WHEN status='awaiting_confirm' THEN 'expired before it could be confirmed'
+					WHEN confirmed_at IS NOT NULL THEN 'expired after confirmation'
+					ELSE 'expired before it could be delivered' END, finished_at=now()
+				WHERE (status='awaiting_confirm' AND created_at < now() - make_interval(secs => $1))
+				   OR (status='pending' AND type = ANY($2::text[]) AND COALESCE(confirmed_at, created_at) < now() - make_interval(secs => $3))
+				   OR (status='pending' AND NOT (type = ANY($2::text[])) AND created_at < now() - make_interval(secs => $1))`,
+				h.commandTTL.Seconds(), proto.DestructiveCommandTypes(), h.destructiveTTL.Seconds())
 			// Expire commands dispatched longer than 30 minutes without result.
 			_, _ = h.store.pool.Exec(ctx, `
 				UPDATE commands SET status='failed', error='agent did not report a result within 30 minutes', finished_at=now()
@@ -353,4 +366,19 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 		return
 	}
 	log.Printf("[hub] alert webhook sent %d new, %d repeated, %d resolved alert(s)", len(fresh), len(repeated), len(resolved))
+}
+
+// parseProbePort reads GBACKUP_OFFLINE_PROBE_PORT: default 22, 0 disables the
+// TCP reachability probe (agents are then reported as agent_offline, not
+// server_down), invalid values fall back to 22.
+func parseProbePort(v string) int {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 22
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 65535 {
+		return 22
+	}
+	return n
 }

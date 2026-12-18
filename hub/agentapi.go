@@ -36,7 +36,8 @@ func (h *Hub) resolveAgent(r *http.Request) (serverID string, err error) {
 	if token != "" {
 		var id string
 		err := h.store.pool.QueryRow(r.Context(),
-			`SELECT id::text FROM servers WHERE enroll_token_hash=$1 AND status <> 'disabled'`, hashToken(token)).Scan(&id)
+			`SELECT id::text FROM servers WHERE enroll_token_hash=$1 AND status <> 'disabled'
+			   AND enroll_token_expires_at IS NOT NULL AND enroll_token_expires_at > now()`, hashToken(token)).Scan(&id)
 		if err == nil {
 			return id, nil
 		}
@@ -156,10 +157,11 @@ func (h *Hub) dispatchCommands(ctx context.Context, serverID string) ([]proto.Si
 		SELECT id::text, type, args
 		FROM commands
 		WHERE server_id=$1 AND status='pending'
-		  AND created_at > now() - make_interval(secs => $2)
+		  AND ((type = ANY($3::text[]) AND COALESCE(confirmed_at, created_at) > now() - make_interval(secs => $4))
+		    OR (NOT (type = ANY($3::text[])) AND created_at > now() - make_interval(secs => $2)))
 		ORDER BY created_at
 		LIMIT 20
-		FOR UPDATE SKIP LOCKED`, serverID, h.commandTTL.Seconds())
+		FOR UPDATE SKIP LOCKED`, serverID, h.commandTTL.Seconds(), proto.DestructiveCommandTypes(), h.destructiveTTL.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -328,4 +330,46 @@ func (h *Hub) nextPollSeconds(serverID string) int {
 		return 3
 	}
 	return h.pollSec
+}
+
+// handleAgentCertRotate issues a fresh client certificate to an agent that
+// authenticates with its current mTLS certificate. The old certificate's
+// serial is replaced atomically, so it stops working immediately.
+func (h *Hub) handleAgentCertRotate(w http.ResponseWriter, r *http.Request) {
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+		writeErr(w, http.StatusUnauthorized, errors.New("client certificate required for cert rotation"))
+		return
+	}
+	serverID, err := h.resolveAgent(r)
+	if err != nil {
+		writeErr(w, authStatus(err), err)
+		return
+	}
+	ctx := r.Context()
+	certPEM, keyPEM, err := generateAgentCert(h.keys.CACertPEM, h.keys.CAKeyPEM, serverID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	serial, err := certSerial(certPEM)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	tag, err := h.store.pool.Exec(ctx, `UPDATE servers SET agent_cert_serial=$2, updated_at=now() WHERE id=$1 AND status <> 'disabled'`, serverID, serial)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeErr(w, http.StatusForbidden, errDisabled)
+		return
+	}
+	h.svcAudit(ctx, nil, "agent_cert_rotate", "server", serverID, map[string]any{"serial": serial})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"agent_cert_pem": string(certPEM),
+		"agent_key_pem":  string(keyPEM),
+		"server_id":      serverID,
+	})
 }

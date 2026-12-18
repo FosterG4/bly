@@ -11,7 +11,7 @@ interface AuthState {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, extra?: { totp_code?: string; recovery_code?: string }) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -64,8 +64,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [pathname, qc, router]);
 
-  const login = React.useCallback(async (username: string, password: string) => {
-    await api.login(username, password);
+  const login = React.useCallback(async (username: string, password: string, extra?: { totp_code?: string; recovery_code?: string }) => {
+    await api.login(username, password, extra);
     qc.clear();
     await refresh();
   }, [qc, refresh]);

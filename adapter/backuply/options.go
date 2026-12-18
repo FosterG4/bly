@@ -69,6 +69,7 @@ type Options struct {
 	BackuplyCLI string // default "/usr/local/backuply/cli.php"
 	CronDir     string // default "/etc/cron.d"
 	Whmapi1Bin  string // default "whmapi1" (WHM session bridge for downloads)
+	WhmPerlBin  string // default "/usr/local/cpanel/3rdparty/bin/perl" (WHM session purge)
 
 	// Timeout for a single CLI invocation (default 2 minutes; backups may run
 	// asynchronously via Backuply so this only waits for command acceptance).
@@ -118,6 +119,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.Whmapi1Bin == "" {
 		o.Whmapi1Bin = "whmapi1"
+	}
+	if o.WhmPerlBin == "" {
+		o.WhmPerlBin = "/usr/local/cpanel/3rdparty/bin/perl"
 	}
 	if o.ResticCheckInterval <= 0 {
 		o.ResticCheckInterval = 6 * time.Hour

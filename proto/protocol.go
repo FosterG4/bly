@@ -88,8 +88,19 @@ func IsAllowedCommandType(typ string) bool {
 }
 
 // DestructiveCommandTypes require an explicit two-step confirmation in the hub UI.
+// DestructiveCommands lists the command types that require an explicit admin
+// confirmation and expire shortly after that confirmation.
+var DestructiveCommands = []string{CmdUpdate, CmdApplyTemplate, CmdDeleteJob, CmdRestore, CmdRestartService, CmdDeleteDestination}
+
+func DestructiveCommandTypes() []string { return append([]string(nil), DestructiveCommands...) }
+
 func IsDestructiveCommandType(typ string) bool {
-	return typ == CmdUpdate || typ == CmdApplyTemplate || typ == CmdDeleteJob || typ == CmdRestore || typ == CmdRestartService || typ == CmdDeleteDestination
+	for _, d := range DestructiveCommands {
+		if d == typ {
+			return true
+		}
+	}
+	return false
 }
 
 type License struct {
