@@ -754,6 +754,7 @@ type CommandInput struct {
 	BackupLocation string         `json:"backup_location,omitempty"`
 	DiskLimit      string         `json:"disk_limit_percent,omitempty"`
 	Provider       string         `json:"provider,omitempty"`
+	AuthCode       string         `json:"auth_code,omitempty"`
 }
 
 // restartableServices is the allowlist for restart_service (hub side). The
@@ -871,10 +872,17 @@ func (h *Hub) svcCreateCommand(ctx context.Context, u *User, serverID string, in
 		if n, err := strconv.Atoi(lim); err != nil || n < 1 || n > 100 {
 			return Command{}, errBadRequest("validation", "disk_limit_percent must be 1-100")
 		}
+		code := strings.TrimSpace(in.AuthCode)
+		if len(code) > 512 || (code != "" && !hubAuthCodeRe.MatchString(code)) {
+			return Command{}, errBadRequest("validation", "auth_code has an invalid format")
+		}
 		args["provider"] = provider
 		args["name"] = name
 		args["backup_location"] = loc
 		args["disk_limit_percent"] = lim
+		if code != "" {
+			args["auth_code"] = code
+		}
 	case proto.CmdTestDestination, proto.CmdDeleteDestination:
 		dest := strings.TrimSpace(in.DestinationID)
 		if !downloadServerIDRe.MatchString(dest) || strings.HasPrefix(dest, "-") || dest == "0" {

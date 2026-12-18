@@ -35,11 +35,16 @@ var oauthProviderHosts = map[string]map[string]bool{
 
 var metaRefreshURLRe = regexp.MustCompile(`(?i)url=([^"'>\s]+)`)
 
+var dropboxAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9_-]{4,512}$`)
+
+var dropboxAppKeyRe = regexp.MustCompile(`dropbox\.com/oauth2/authorize[^;]*?encodeURIComponent\("([A-Za-z0-9]{4,64})"\)`)
+
 // StartOAuth begins the Backuply cloud connection flow and returns the
 // provider consent URL (or "already added: ..." when Backuply created the
 // destination without needing consent).
-func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, diskLimit string) (string, error) {
+func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, diskLimit, authCode string) (string, error) {
 	provider = strings.TrimSpace(provider)
+	authCode = strings.TrimSpace(authCode)
 	name = strings.TrimSpace(name)
 	backupLocation = strings.TrimSpace(backupLocation)
 	diskLimit = strings.TrimSpace(diskLimit)
@@ -64,8 +69,27 @@ func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, d
 	}
 	defer p.Close()
 
+	if provider == "dropbox" {
+		// Dropbox in Backuply 1.3.8 is a two-step manual-code flow: open
+		// https://www.dropbox.com/oauth2/authorize?client_id=<app_key>&response_type=code&token_access_type=offline
+		// then paste the code into dropbox_auth_code.
+		if authCode == "" {
+			authURL, err := r.dropboxAuthorizeURL(ctx, p)
+			if err != nil {
+				return "", err
+			}
+			return "authorize:" + authURL, nil
+		}
+		if !dropboxAuthCodeRe.MatchString(authCode) {
+			return "", errors.New("backuply: Dropbox authorization code has an invalid format")
+		}
+	}
+
 	form := url.Values{}
 	form.Set("server_id", "")
+	if provider == "dropbox" && authCode != "" {
+		form.Set("dropbox_auth_code", authCode)
+	}
 	form.Set("name", name)
 	form.Set("type", provider)
 	form.Set("backup_location", backupLocation)
@@ -95,7 +119,7 @@ func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, d
 		return "", fmt.Errorf("backuply: start cloud connection: %s", truncate(plainPanelError(string(res.Error)), 300))
 	}
 	if strings.TrimSpace(res.Done.Msg) != "" {
-		return "already added: " + truncate(plainPanelError(strings.TrimSpace(res.Done.Msg)), 250), nil
+		return "connected: " + truncate(plainPanelError(strings.TrimSpace(res.Done.Msg)), 250), nil
 	}
 	if res.Redirect == "" {
 		return "", errors.New("backuply: Backuply did not return an authorization URL")
@@ -146,12 +170,37 @@ func (r *Real) StartOAuth(ctx context.Context, provider, name, backupLocation, d
 	return authURL, nil
 }
 
-func (f *Fake) StartOAuth(ctx context.Context, provider, name, backupLocation, diskLimit string) (string, error) {
-	if !oauthProviders[strings.TrimSpace(provider)] {
+// dropboxAuthorizeURL reads the Dropbox app key that Backuply renders into the
+// add-server page so the dashboard can open the same authorize URL the panel uses.
+func (r *Real) dropboxAuthorizeURL(ctx context.Context, p *panelBridge) (string, error) {
+	page, status, err := p.get(ctx, "act=add_backup_server")
+	if err != nil {
+		return "", fmt.Errorf("backuply: open add server page: %w", err)
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("backuply: add server page returned HTTP %d", status)
+	}
+	m := dropboxAppKeyRe.FindSubmatch(page)
+	if len(m) < 2 {
+		return "", errors.New("backuply: could not find Dropbox app key in Backuply panel")
+	}
+	key := string(m[1])
+	return "https://www.dropbox.com/oauth2/authorize?client_id=" + url.QueryEscape(key) + "&response_type=code&token_access_type=offline", nil
+}
+
+func (f *Fake) StartOAuth(ctx context.Context, provider, name, backupLocation, diskLimit, authCode string) (string, error) {
+	provider = strings.TrimSpace(provider)
+	if !oauthProviders[provider] {
 		return "", errors.New("fake: provider must be gdrive, dropbox or onedrive")
 	}
 	if !destNameRe.MatchString(strings.TrimSpace(name)) {
 		return "", errors.New("fake: destination name is invalid")
+	}
+	if provider == "dropbox" && strings.TrimSpace(authCode) == "" {
+		return "authorize:https://www.dropbox.com/oauth2/authorize?client_id=fake&response_type=code&token_access_type=offline", nil
+	}
+	if provider == "dropbox" {
+		return "connected: Fake backup server has been added successfully.", nil
 	}
 	return "https://accounts.google.com/o/oauth2/v2/auth?state=fake", nil
 }

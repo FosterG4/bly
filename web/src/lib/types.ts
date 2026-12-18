@@ -283,6 +283,7 @@ export interface CommandInput {
   destination_id?: string;
   destination?: Record<string, unknown>;
   provider?: string;
+  auth_code?: string;
   name?: string;
   backup_location?: string;
   disk_limit_percent?: string;

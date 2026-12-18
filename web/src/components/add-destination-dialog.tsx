@@ -43,6 +43,8 @@ export function AddDestinationDialog({
   const [limit, setLimit] = React.useState('95');
   const [oauthUrl, setOauthUrl] = React.useState('');
   const [oauthBusy, setOauthBusy] = React.useState(false);
+  const [dropboxUrl, setDropboxUrl] = React.useState('');
+  const [authCode, setAuthCode] = React.useState('');
   const [error, setError] = React.useState('');
 
   React.useEffect(() => {
@@ -65,6 +67,8 @@ export function AddDestinationDialog({
       setLimit('95');
       setOauthUrl('');
       setOauthBusy(false);
+      setDropboxUrl('');
+      setAuthCode('');
       setError('');
     }
   }, [open]);
@@ -105,7 +109,7 @@ export function AddDestinationDialog({
     onError: (e) => setError(e instanceof ApiError ? e.message : 'Could not queue the add command'),
   });
 
-  const startOAuth = async () => {
+  const startOAuth = async (code = '') => {
     setError('');
     setOauthBusy(true);
     try {
@@ -115,6 +119,7 @@ export function AddDestinationDialog({
         name: name.trim(),
         backup_location: path.trim(),
         disk_limit_percent: limit.trim(),
+        ...(code ? { auth_code: code } : {}),
       });
       const id = res.command.id;
       let output = '';
@@ -132,10 +137,13 @@ export function AddDestinationDialog({
         await new Promise((r) => setTimeout(r, 2500));
       }
       if (!output) throw new Error('Timed out waiting for the agent to start OAuth');
-      if (output.startsWith('https://')) {
+      if (output.startsWith('authorize:')) {
+        setDropboxUrl(output.slice('authorize:'.length));
+        setError('');
+      } else if (output.startsWith('https://')) {
         setOauthUrl(output);
       } else {
-        toast.success(`Destination "${name.trim()}" was added by Backuply.`);
+        toast.success(`Backup server connected: ${name.trim()}`);
         void qc.invalidateQueries({ queryKey: ['server', serverId] });
         onOpenChange(false);
       }
@@ -246,7 +254,46 @@ export function AddDestinationDialog({
               </div>
             </div>
           )}
-          {!oauthUrl && (
+          {dropboxUrl && !oauthUrl && (
+            <div className="space-y-3">
+              <Notice tone="warn">
+                Backuply needs a one-time <strong>Dropbox authorization code</strong>. Open the Dropbox page, approve access for Backuply, copy the code it shows, and paste it here to finish connecting (name <span className="font-mono">{name.trim()}</span>, folder <span className="font-mono">{path.trim()}</span>).
+              </Notice>
+              <div>
+                <a
+                  href={dropboxUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-[6px] bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+                >
+                  Open Dropbox authorize page ↗
+                </a>
+              </div>
+              <div>
+                <Label htmlFor="dest-dropbox-code">Dropbox authorization code</Label>
+                <Input
+                  id="dest-dropbox-code"
+                  value={authCode}
+                  onChange={(e) => setAuthCode(e.target.value)}
+                  placeholder="Paste the code Dropbox shows after you approve"
+                  autoComplete="off"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => { setDropboxUrl(''); onOpenChange(false); }}>Cancel</Button>
+                <Button
+                  onClick={() => {
+                    if (!authCode.trim()) return setError('Paste the Dropbox authorization code');
+                    void startOAuth(authCode.trim());
+                  }}
+                  disabled={oauthBusy}
+                >
+                  {oauthBusy ? 'Connecting…' : 'Complete Dropbox connection'}
+                </Button>
+              </div>
+            </div>
+          )}
+          {!oauthUrl && !dropboxUrl && (
             <>
           <div>
             <Label htmlFor="dest-name">Name</Label>

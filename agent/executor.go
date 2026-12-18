@@ -131,7 +131,11 @@ func (e *Executor) Execute(ctx context.Context, cmd proto.SignedCommand) proto.C
 		if lim == "<nil>" {
 			lim = ""
 		}
-		out, oerr := e.adapter.StartOAuth(ctx, provider, name, loc, lim)
+		code := fmt.Sprint(args["auth_code"])
+		if code == "<nil>" {
+			code = ""
+		}
+		out, oerr := e.adapter.StartOAuth(ctx, provider, name, loc, lim, code)
 		res.FinishedAt = time.Now().UTC()
 		if oerr != nil {
 			res.Error = oerr.Error()

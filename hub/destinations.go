@@ -14,6 +14,7 @@ import (
 var (
 	hubDestNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}$`)
 	hubDestPathRe = regexp.MustCompile(`^/[A-Za-z0-9_./-]{0,200}$`)
+	hubAuthCodeRe = regexp.MustCompile(`^[A-Za-z0-9_-]{4,512}$`)
 	hubDestKeys   = map[string]bool{
 		"name": true, "type": true, "hostname": true, "port": true, "auth_type": true,
 		"username": true, "password": true, "ssh_key": true, "ssh_key_pass": true,
