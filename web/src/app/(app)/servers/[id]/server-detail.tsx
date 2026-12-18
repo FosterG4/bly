@@ -801,12 +801,9 @@ export function ServerDetail({ id }: { id: string }) {
     queryKey: ['server', id],
     queryFn: () => api.server(id),
     enabled: !!id,
-    // Live status: fast polling until the agent has reported, then keep the
-    // heartbeat reasonably fresh without a manual refresh.
-    refetchInterval: (query) => {
-      const d = query.state.data as { server?: Server } | undefined;
-      return 3000;
-    },
+    // Live status: poll every 3 s while the page is open so status, tab
+    // counts, tasks, runs and commands update without a browser refresh.
+    refetchInterval: 3000,
   });
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api.groups() });
 
@@ -1011,7 +1008,7 @@ export function ServerDetail({ id }: { id: string }) {
                 : t === 'jobs'
                   ? 'Jobs'
               : t === 'inventory'
-                ? `Inventory (${s.accounts.length})`
+                ? `Inventory (${remoteDestinations.length})`
                 : t === 'tasks'
                   ? `Tasks (${s.tasks_total || s.tasks.length})`
                 : t === 'logs'
