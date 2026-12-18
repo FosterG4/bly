@@ -48,6 +48,16 @@ services:
       GBACKUP_MISSED_SCHEDULE_GRACE: ${GBACKUP_MISSED_SCHEDULE_GRACE:-2m}
       # Optional: POST newly appearing alerts (JSON) to this URL.
       GBACKUP_ALERT_WEBHOOK_URL: ${GBACKUP_ALERT_WEBHOOK_URL:-}
+      # Optional Telegram alerts (bot token + chat id).
+      GBACKUP_ALERT_TELEGRAM_BOT_TOKEN: ${GBACKUP_ALERT_TELEGRAM_BOT_TOKEN:-}
+      GBACKUP_ALERT_TELEGRAM_CHAT_ID: ${GBACKUP_ALERT_TELEGRAM_CHAT_ID:-}
+      GBACKUP_ALERT_TELEGRAM_API_BASE: ${GBACKUP_ALERT_TELEGRAM_API_BASE:-}
+      # Optional email alerts via SMTP (STARTTLS, port 587).
+      GBACKUP_ALERT_EMAIL_TO: ${GBACKUP_ALERT_EMAIL_TO:-}
+      GBACKUP_ALERT_SMTP_ADDR: ${GBACKUP_ALERT_SMTP_ADDR:-}
+      GBACKUP_ALERT_SMTP_USER: ${GBACKUP_ALERT_SMTP_USER:-}
+      GBACKUP_ALERT_SMTP_PASS: ${GBACKUP_ALERT_SMTP_PASS:-}
+      GBACKUP_ALERT_SMTP_FROM: ${GBACKUP_ALERT_SMTP_FROM:-}
       # One-command onboarding: base URL for install.sh / agent download (empty
       # = GBACKUP_HUB_PUBLIC_URL), one-time install token lifetime, agent binary.
       GBACKUP_INSTALL_BASE: ${GBACKUP_INSTALL_BASE:-}

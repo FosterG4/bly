@@ -328,3 +328,30 @@ See [`deploy/ansible/README.md`](deploy/ansible/README.md) and `provision-backup
 - Template drift comparison covers schedule (`cron` derived from `schedule`/`minute`/`hour`/`day`/`month`/`weekday`), `exclude_paths` (compared against Backuply `exclude_files`) and `max_retries` (against `retry_limit`) in addition to method/type/server/path/users/account filter.
 - Restore: `restore_check` verifies the newest (or named) backup archive read-only (`tar tzf` + sidecar metadata). `restore` performs a real `backuply --restore` of a local, compressed backup archive into the live account (admin-only, `awaiting_confirm`). Remote-stored and incremental (restic/borg/rsync) backups are rejected by the adapter — not yet supported.
 - Hub key material (`signing_seed`, `ca_key`, `hub_key`) is encrypted at rest with AES-256-GCM; the KEK comes from `GBACKUP_KEK` / `GBACKUP_KEK_FILE` (required unless the file-based `GBACKUP_TLS_DIR` / `GBACKUP_SIGNING_KEY` overrides supply the keys). See `REVIEW.md` for what remains.
+
+
+## Alert notifications (Goal D)
+
+The hub sends incident open, resolve, and repeat (critical, every
+`GBACKUP_ALERT_REPEAT_AFTER`, default 30m, until acknowledged) to every
+configured channel:
+
+| Channel | Environment variables |
+|---|---|
+| Webhook (JSON) | `GBACKUP_ALERT_WEBHOOK_URL` |
+| Telegram | `GBACKUP_ALERT_TELEGRAM_BOT_TOKEN`, `GBACKUP_ALERT_TELEGRAM_CHAT_ID` |
+| Email (SMTP STARTTLS) | `GBACKUP_ALERT_EMAIL_TO`, `GBACKUP_ALERT_SMTP_ADDR` (host:587), `GBACKUP_ALERT_SMTP_USER`, `GBACKUP_ALERT_SMTP_PASS`, `GBACKUP_ALERT_SMTP_FROM` |
+
+`GBACKUP_DASHBOARD_ORIGIN` supplies the dashboard link included in every message
+(`<origin>/incidents`). Telegram and email messages include server, service,
+reason, time and the dashboard link.
+
+## Health URL for external uptime checks
+
+The hub exposes `GET /healthz` (no auth) returning
+`{"ok":true,"time":"..."}`; it is also proxied by Caddy at
+`https://<dashboard-host>/healthz` (and direct on `https://<dashboard-host>:8443/healthz`).
+Point an external uptime checker (UptimeRobot, BetterStack, etc.) at
+`https://dashboard.example.com/healthz` and alert if it is not HTTP 200, because
+the hub cannot alert when it is itself down. `/metrics` stays protected by
+Basic auth (`adminAuth`).

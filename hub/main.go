@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -39,15 +36,24 @@ type Hub struct {
 	commandTTL time.Duration
 	// destructiveTTL is how long a confirmed destructive command may wait to
 	// be delivered to the agent before it expires.
-	destructiveTTL time.Duration
-	version        string
-	trustedNets    []*net.IPNet
-	trustedOrigins []string
-	limiter        *loginRateLimiter
-	webhookURL     string
-	alertSeen      map[string]Alert
-	alertLastSent  map[string]time.Time
-	alertRepeat    time.Duration
+	destructiveTTL  time.Duration
+	version         string
+	trustedNets     []*net.IPNet
+	trustedOrigins  []string
+	limiter         *loginRateLimiter
+	webhookURL      string
+	telegramToken   string
+	telegramChat    string
+	telegramBase    string
+	emailTo         string
+	smtpAddr        string
+	smtpUser        string
+	smtpPass        string
+	smtpFrom        string
+	dashboardOrigin string
+	alertSeen       map[string]Alert
+	alertLastSent   map[string]time.Time
+	alertRepeat     time.Duration
 	// One-command onboarding: base URL for install.sh (GBACKUP_INSTALL_BASE,
 	// defaults to hubURL), install-token lifetime and agent binary path.
 	installBaseURL  string
@@ -132,20 +138,29 @@ func main() {
 	}
 
 	hub := &Hub{
-		store:          store,
-		keys:           keys,
-		alerts:         alerts,
-		hubURL:         publicURL,
-		pollSec:        max(envInt("GBACKUP_POLL_SECONDS", 60), 10),
-		fastPoll:       map[string]time.Time{},
-		version:        "1.1.0",
-		trustedNets:    parseTrustedProxies(os.Getenv("GBACKUP_TRUSTED_PROXIES")),
-		trustedOrigins: commaList(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),
-		limiter:        newLoginRateLimiter(),
-		webhookURL:     strings.TrimSpace(os.Getenv("GBACKUP_ALERT_WEBHOOK_URL")),
-		alertSeen:      map[string]Alert{},
-		alertLastSent:  map[string]time.Time{},
-		alertRepeat:    envDur("GBACKUP_ALERT_REPEAT_AFTER", 30*time.Minute),
+		store:           store,
+		keys:            keys,
+		alerts:          alerts,
+		hubURL:          publicURL,
+		pollSec:         max(envInt("GBACKUP_POLL_SECONDS", 60), 10),
+		fastPoll:        map[string]time.Time{},
+		version:         "1.1.0",
+		trustedNets:     parseTrustedProxies(os.Getenv("GBACKUP_TRUSTED_PROXIES")),
+		trustedOrigins:  commaList(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),
+		limiter:         newLoginRateLimiter(),
+		webhookURL:      strings.TrimSpace(os.Getenv("GBACKUP_ALERT_WEBHOOK_URL")),
+		telegramToken:   strings.TrimSpace(os.Getenv("GBACKUP_ALERT_TELEGRAM_BOT_TOKEN")),
+		telegramChat:    strings.TrimSpace(os.Getenv("GBACKUP_ALERT_TELEGRAM_CHAT_ID")),
+		telegramBase:    strings.TrimSpace(os.Getenv("GBACKUP_ALERT_TELEGRAM_API_BASE")),
+		emailTo:         strings.TrimSpace(os.Getenv("GBACKUP_ALERT_EMAIL_TO")),
+		smtpAddr:        strings.TrimSpace(os.Getenv("GBACKUP_ALERT_SMTP_ADDR")),
+		smtpUser:        strings.TrimSpace(os.Getenv("GBACKUP_ALERT_SMTP_USER")),
+		smtpPass:        os.Getenv("GBACKUP_ALERT_SMTP_PASS"),
+		smtpFrom:        strings.TrimSpace(os.Getenv("GBACKUP_ALERT_SMTP_FROM")),
+		dashboardOrigin: strings.TrimSpace(os.Getenv("GBACKUP_DASHBOARD_ORIGIN")),
+		alertSeen:       map[string]Alert{},
+		alertLastSent:   map[string]time.Time{},
+		alertRepeat:     envDur("GBACKUP_ALERT_REPEAT_AFTER", 30*time.Minute),
 
 		installBaseURL:  strings.TrimSpace(os.Getenv("GBACKUP_INSTALL_BASE")),
 		agentBinaryPath: strings.TrimSpace(os.Getenv("GBACKUP_AGENT_BINARY")),
@@ -280,7 +295,7 @@ func alertKey(a Alert) string {
 // that resolved since then, and repeats unacknowledged critical (level=error)
 // alerts every alertRepeat (default 30 minutes) until acknowledged.
 func (h *Hub) notifyAlerts(ctx context.Context) {
-	if h.webhookURL == "" {
+	if !h.notifyEnabled() {
 		return
 	}
 	alerts, err := h.store.ComputeAlerts(ctx, h.alerts)
@@ -337,35 +352,17 @@ func (h *Hub) notifyAlerts(ctx context.Context) {
 	if len(fresh) == 0 && len(resolved) == 0 && len(repeated) == 0 {
 		return
 	}
-	body, _ := json.Marshal(map[string]any{
-		"alert_count":    len(fresh),
-		"alerts":         fresh,
-		"resolved_count": len(resolved),
-		"resolved":       resolved,
-		"repeated_count": len(repeated),
-		"repeated":       repeated,
-		"sent_at":        time.Now().UTC().Format(time.RFC3339),
-	})
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, h.webhookURL, bytes.NewReader(body))
-	if err != nil {
-		log.Printf("[hub] alert webhook: %v", err)
-		return
+	sentAt := time.Now().UTC()
+	if h.webhookURL != "" {
+		h.sendWebhook(ctx, fresh, repeated, resolved, sentAt)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Printf("[hub] alert webhook failed: %v", err)
-		return
+	text := h.formatAlertText(fresh, repeated, resolved, sentAt)
+	if h.telegramToken != "" && h.telegramChat != "" {
+		h.sendTelegram(ctx, text)
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode >= 300 {
-		log.Printf("[hub] alert webhook returned %d", resp.StatusCode)
-		return
+	if h.smtpAddr != "" && h.emailTo != "" {
+		h.sendEmail(ctx, text)
 	}
-	log.Printf("[hub] alert webhook sent %d new, %d repeated, %d resolved alert(s)", len(fresh), len(repeated), len(resolved))
 }
 
 // parseProbePort reads GBACKUP_OFFLINE_PROBE_PORT: default 22, 0 disables the

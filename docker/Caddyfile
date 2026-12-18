@@ -16,6 +16,16 @@
 {$GBACKUP_DASHBOARD_HOST:dashboard.gdev.site} {
 	encode zstd gzip
 
+	@health path /healthz
+	handle @health {
+		reverse_proxy hub:8443 {
+			transport http {
+				tls_trusted_ca_certs /certs/hub-ca.crt
+				tls_server_name hub
+			}
+		}
+	}
+
 	@install path /install.sh /install/*
 	handle @install {
 		reverse_proxy hub:8443 {
