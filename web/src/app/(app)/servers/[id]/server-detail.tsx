@@ -757,7 +757,30 @@ export function ServerDetail({ id }: { id: string }) {
   const { me } = useAuth();
   const router = useRouter();
   const qc = useQueryClient();
-  const [tab, setTab] = React.useState<Tab>('overview');
+  const [tab, setTabState] = React.useState<Tab>('overview');
+  // Keep the active tab in ?tab=... so a browser refresh (or shared link)
+  // stays on the same tab instead of jumping back to Overview.
+  React.useEffect(() => {
+    const readTab = (): Tab | null => {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      return t && (TABS as readonly string[]).includes(t) ? (t as Tab) : null;
+    };
+    const t = readTab();
+    if (t) setTabState(t);
+    const onPop = () => {
+      const tt = readTab();
+      if (tt) setTabState(tt);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    const u = new URL(window.location.href);
+    if (t === 'overview') u.searchParams.delete('tab');
+    else u.searchParams.set('tab', t);
+    window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+  };
   const [cmdDialog, setCmdDialog] = React.useState(false);
   const [cmdDefaultType, setCmdDefaultType] = React.useState<string | undefined>(undefined);
   const [cmdDefaultUser, setCmdDefaultUser] = React.useState<string | undefined>(undefined);
@@ -782,7 +805,7 @@ export function ServerDetail({ id }: { id: string }) {
     // heartbeat reasonably fresh without a manual refresh.
     refetchInterval: (query) => {
       const d = query.state.data as { server?: Server } | undefined;
-      return d?.server && !d.server.last_seen_at ? 3000 : 15000;
+      return 3000;
     },
   });
   const groups = useQuery({ queryKey: ['groups'], queryFn: () => api.groups() });
