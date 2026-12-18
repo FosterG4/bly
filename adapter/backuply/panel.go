@@ -245,31 +245,57 @@ func (r *Real) DeleteDestination(ctx context.Context, destID string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("backuply: delete destination request: %w", err)
 	}
-	if status != http.StatusOK {
-		return "", fmt.Errorf("backuply: delete destination returned HTTP %d", status)
+	// The panel's POST response is not reliable: for a real destination it may
+	// return an empty/non-JSON body even though the delete succeeded. Always
+	// verify against the destination list before reporting the outcome.
+	doneMsg := ""
+	if status == http.StatusOK {
+		var res struct {
+			Done struct {
+				Msg string `json:"msg"`
+			} `json:"done"`
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(body, &res) == nil {
+			if len(res.Error) > 0 && string(res.Error) != "null" && string(res.Error) != "[]" {
+				return "", fmt.Errorf("backuply: delete destination: %s", truncate(plainPanelError(string(res.Error)), 300))
+			}
+			doneMsg = strings.TrimSpace(res.Done.Msg)
+		}
 	}
-	var res struct {
-		Done struct {
-			Msg string `json:"msg"`
-		} `json:"done"`
-		Error json.RawMessage            `json:"error"`
-		List  map[string]json.RawMessage `json:"backup_servers"`
-	}
-	if jerr := json.Unmarshal(body, &res); jerr != nil {
-		return "", errors.New("backuply: delete destination returned an unexpected response")
-	}
-	if len(res.Error) > 0 && string(res.Error) != "null" && string(res.Error) != "[]" {
-		return "", fmt.Errorf("backuply: delete destination: %s", truncate(plainPanelError(string(res.Error)), 300))
-	}
-	if strings.TrimSpace(res.Done.Msg) == "" {
-		return "", errors.New("backuply: delete destination did not confirm success")
-	}
-	if res.List != nil {
-		if _, still := res.List[destID]; still {
+	if page, _, gerr := p.get(ctx, "act=backup_servers"); gerr == nil {
+		if list, ok := parseBackupServersPage(page); ok {
+			if _, still := list[destID]; !still {
+				if doneMsg != "" {
+					return truncate(plainPanelError(doneMsg), 300), nil
+				}
+				return "Backup Server removed successfully", nil
+			}
 			return "", fmt.Errorf("backuply: destination %s still present after delete", destID)
 		}
 	}
-	return truncate(plainPanelError(strings.TrimSpace(res.Done.Msg)), 300), nil
+	if status != http.StatusOK {
+		return "", fmt.Errorf("backuply: delete destination returned HTTP %d", status)
+	}
+	if doneMsg != "" {
+		return truncate(plainPanelError(doneMsg), 300), nil
+	}
+	return "", errors.New("backuply: delete destination did not confirm success")
+}
+
+// parseBackupServersPage extracts the backup_servers JS object from the
+// backup_servers admin page.
+func parseBackupServersPage(page []byte) (map[string]json.RawMessage, bool) {
+	loc := regexp.MustCompile(`backup_servers\s*=\s*`).FindIndex(page)
+	if loc == nil {
+		return nil, false
+	}
+	var list map[string]json.RawMessage
+	dec := json.NewDecoder(strings.NewReader(string(page[loc[1]:])))
+	if err := dec.Decode(&list); err != nil {
+		return nil, false
+	}
+	return list, true
 }
 
 func (f *Fake) TestDestination(ctx context.Context, destID string) (string, error) {
