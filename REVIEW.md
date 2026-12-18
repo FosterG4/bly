@@ -1,8 +1,8 @@
 # GBackup — implementation review
 
 Reviewed: **2026-12-18** · Branch `main` · latest build **`b396af6`**
-Test host (Backuply): `172.237.86.234` (`hub.gdev.site`, AlmaLinux 10.3, cPanel/WHM 11.138, Backuply **1.3.8 Premium**)
-Deployment host (hub + dashboard): `172.104.173.44` (`https://dashboard.gdev.site`, `/opt/gbackup`, docker compose)
+Test host (Backuply): `<BACKUPLY_TEST_HOST>` (`<test-host>`, AlmaLinux 10.x, cPanel/WHM, Backuply **1.3.8 Premium**)
+Deployment host (hub + dashboard): `<DEPLOY_HOST>` (`https://<dashboard-host>`, `<deploy-dir>`, docker compose)
 
 This document lists everything built in this round: features, commands, endpoints, files, live evidence and what is still open or unverified. It replaces the previous review text; the earlier hardening fixes are summarised in §9.
 
@@ -22,9 +22,9 @@ Browser → web/ (Next.js) → hub/ (Go, /api/v1, PostgreSQL) ← agent/ (Go, ro
 
 | Goal | Done when | Status |
 |---|---|---|
-| **1. Backuply control** (`docs/BACKUPLY_MASTER_SPEC.md` §9) | Fresh cPanel server + Backuply → add server, paste install command, then from dashboard: see all data, add/test backup server, create job, start backup, read task errors, restore account, download backup, change setting | **Implemented & live-verified on Backuply 1.3.8** (details §4, evidence §7). Remaining parity items in §8 (Edit destination, Sync Backups, delete archive, selective restore, etc.). |
-| **2. Server monitoring** (`docs/SERVER_MONITORING_SPEC.md` §7) | Same agent, specs & metrics within 1 min, values close to top/free/df/iostat, history charts 1h/24h/7d/90d, alerts open/resolve, agent <1% CPU / <100 MB RAM | **Implemented & live-verified** (10 s samples, 1 h buffer, partitioned storage, rollups, charts, alerts, run overlay). Accuracy-vs-iostat and long-run resource average not formally measured (§8). |
-| **3. Service health** (`docs/SERVICE_HEALTH_SPEC.md`) | Watched service stop → incident + notify ≤1 min; start → resolve; power-off → one alert; agent-only stop not a server failure; stuck Backuply task detected; allowlisted restart works and is logged; auto-restart off by default | **Implemented & live-verified** for stop/start, reboot, agent-offline, stuck task, restart, incidents UI/notes. Webhook delivery proof, repeat-critical-30m, log viewer last-50-lines and auto-restart runner are still open (§8). |
+| **1. Backuply control** (`docs/BACKUPLY_MASTER_SPEC.md` §9) | Fresh cPanel server + Backuply → add server, paste install command, then from dashboard: see all data, add/test backup server, create job, start backup, read task errors, restore account, download backup, change setting | **Partial — core implemented & live-verified on Backuply 1.3.8** (details §4, evidence §7). Missing: remote/incremental restore (local compressed only), stop task (`--terminate_task`), edit destination, Sync Backups, delete archive, delete account filter, selective restore UI (§8). |
+| **2. Server monitoring** (`docs/SERVER_MONITORING_SPEC.md` §7) | Same agent, specs & metrics within 1 min, values close to top/free/df/iostat, history charts 1h/24h/7d/90d, alerts open/resolve, agent <1% CPU / <100 MB RAM | **Core complete — partially verified** (10 s samples, 1 h buffer, partitioned storage, rollups, charts, alerts, run overlay live). Accuracy-vs-iostat, 90d rollup range and 24 h agent CPU/RAM average not formally measured (§8). |
+| **3. Service health** (`docs/SERVICE_HEALTH_SPEC.md`) | Watched service stop → incident + notify ≤1 min; start → resolve; power-off → one alert; agent-only stop not a server failure; stuck Backuply task detected; allowlisted restart works and is logged; auto-restart off by default | **Core complete — partially verified** for stop/start, reboot, agent-offline, stuck task, restart, incidents UI/notes. Notification delivery (webhook) is unproven; repeat-critical-30m, log viewer last-50-lines and auto-restart runner are not built (§8). |
 
 ---
 
@@ -99,8 +99,8 @@ Admin-only non-destructive additions: `add_destination`, `test_destination`, `do
 ### 4.5 Installer & deployment
 
 - One-command installer served by hub (`/install.sh`, `/install/*`, `/install/agent`, `/install/agent.sha256`) built into the hub image; agent enrolls via `/agent/v1/enroll` + `/agent/v1/install-report`.
-- Docker compose stack on VPS: `gbackup-db-1`, `gbackup-hub-1`, `gbackup-web-1`, Caddy profile `tls` for `https://dashboard.gdev.site`; web bound loopback:3000; hub `:8443` for agents.
-- Deploy: `cd /opt/gbackup && git pull -q && GBUILD_SHA=$(git rev-parse --short HEAD) docker compose up -d --build hub web`; agent update: download `/install/agent`, install, restart `gbackup-agent`.
+- Docker compose stack on VPS: `gbackup-db-1`, `gbackup-hub-1`, `gbackup-web-1`, Caddy profile `tls` for `https://<dashboard-host>`; web bound loopback:3000; hub `:8443` for agents.
+- Deploy: `cd <deploy-dir> && git pull -q && GBUILD_SHA=$(git rev-parse --short HEAD) docker compose up -d --build hub web`; agent update: download `/install/agent`, install, restart `gbackup-agent`.
 
 ---
 
@@ -150,10 +150,10 @@ Admin-only non-destructive additions: `add_destination`, `test_destination`, `do
 | Logs read + Logs tab | WHM | Errors displayed |
 | Backups tab restore points | WHM | 23→27 restore points listed |
 | Save job / create-edit-delete job | WHM | `GB UI Test` created/edited/deleted live |
-| Run job | WHM | Archive `betatestgdev_backup_full_auto_2026-12-18_02-47-23.tar.gz` produced |
+| Run job | WHM | Archive `<test-account>_backup_full_auto_2026-12-18_02-47-23.tar.gz` produced |
 | Download (panel bridge → hub spool → browser) | Live | 132,836 bytes, gzip magic `1f8b` |
 | Background download watcher | Live Playwright | Queued toast → leave page → Home notification → click Download → 132,836 B gzip; screenshot `27-download-ready-notification.png` |
-| Settings write | WHM panel | `soft_email`/`from_email=admin@hub.gdev.site`, `gzip_level=6`, `max_allowed_packet=64`, `sftp_timeout=60`, `download_storage_limit=1024` |
+| Settings write | WHM panel | `soft_email`/`from_email=admin@<test-host>`, `gzip_level=6`, `max_allowed_packet=64`, `sftp_timeout=60`, `download_storage_limit=1024` |
 | Test destination | WHM | `connection succeeded` on `GDRIVE GAANG` |
 | Delete destination | WHM | id 9999 confirm flow succeeded; id 1 actual delete exposed false-failure bug (fixed: verify list; retested delete path; Local/dest list behavior confirmed) |
 | Add destination (FTP) | WHM (temp FTP) | `Backup Server has been added successfully` |
@@ -173,44 +173,98 @@ Admin-only non-destructive additions: `add_destination`, `test_destination`, `do
 | Cache headers | VPS curl | `/` → `no-store, must-revalidate`; `/_next/static` → immutable |
 | `go vet ./... && go test ./...`, web `pnpm typecheck`, `pnpm lint`, `pnpm test` (17/17) | Local workstation | Pass at `b396af6` |
 
-Screenshots: `C:/Users/dikky/AppData/Local/hermes/cache/scratch/gbackup-onboard-shots/` (`08`–`35`).
+Screenshots: `<local-screenshots-dir>` (`08`–`35`).
 
 ---
 
 ## 8. Still open / known gaps
 
-**Current test-host state (important):**
-- All remote destinations were deleted from the dashboard (`/var/backuply/conf/backup_servers.json` is `[]`; hub destinations `[]`). **`GDRIVE GAANG` is not connected and `Job 2 test` points at missing remote id `1`.** Reconnect via Inventory → Add backup server → Google Drive → name `GDRIVE GAANG`, path `/backup/test1`, then paste the 401 callback URL into the dialog.
-- Temp FTP probe (`pyftpdlib` at `/tmp/gbftp`, port 2121, user `gbprobe`) may still be running — remove if present. Settings side effects from the early settings probe remain (harmless).
-- Baseline check needed after reconnect: both jobs enabled; `job 1 → backup_server -1`, `job 2 → 1`.
+**Test-host state to restore first:**
+- Remote destinations were deleted again from the dashboard (`backup_servers.json` = `[]`; hub destinations `[]`). **`GDRIVE GAANG` is disconnected and `Job 2 test` points at missing remote id `1`.** Reconnect via Inventory → Add backup server → Google Drive → name `GDRIVE GAANG`, path `/backup/test1`, paste the 401 callback URL into the dialog.
+- Temp FTP probe (`pyftpdlib`, port 2121, user `gbprobe`, `/tmp/gbftp*`) may still be running — remove if present.
+- After reconnect verify baseline: both jobs enabled; job 1 → `backup_server -1`, job 2 → `1`.
 
-**Parity items not built yet (from WHM screenshots comparison):**
-1. **Edit destination** (WHM pencil) — panel edit form, name/path/disk limit (admin, non-destructive).
-2. **Sync Backups** (WHM refresh icon) — `act=sync_backups&server_id=<id>` with `remote_sync=1`; destructive/confirm (replaces remote backup records).
-3. **Diagnostic Speed Test** (WHM gauge) — `POST act=backup_servers&api=json` `run_diagnostics=1&server_id=<id>&profile=basic|advanced`; current dashboard **Test** uses `conn_check` instead.
-4. Delete backup archive, delete account filter, selective restore UI, directory backup/restore endpoints, `--sync_backups`, `--terminate_task`, install-Backuply step.
+**Parity / spec items not built yet:**
+1. **Remote / incremental restore** — `restore` only handles local compressed archives; remote restore is the biggest gap vs the Backuply spec.
+2. **Stop task** (`--terminate_task`) — required by the spec.
+3. **Edit destination**, **Sync Backups**, **Diagnostic Speed Test** (current Test is `conn_check`), **delete backup archive**, **delete account filter**, **selective restore** (files/databases/email), directory backup/restore endpoints, `--sync_backups`, install-Backuply step, **uninstall command** (spec requirement).
+4. **Service-health extras**: notification channels (Telegram/email) + proven webhook delivery + repeat critical every 30 min until ack; Services log viewer last 50 lines; global monitoring threshold editor; `auto_restart` opt-in runner (max 3 tries / 10 min, default off) + UI toggle.
 
-**Service-health extras still open:**
-- Webhook delivery proof (receiver attempts aborted; open/resolve/repeat payload delivery unverified).
-- Repeat critical notification every 30 min until ack.
-- Services-tab log viewer (last 50 lines) and capture.
-- Global monitoring threshold editor.
-- `auto_restart` opt-in runner (default-off column exists; max 3 tries / 10 min + UI toggle not implemented).
-- Monitoring accuracy vs `iostat`/`top`, 90d rollup range, agent <1% CPU / <100 MB RAM average not formally measured.
-
-**Unverified / caveats:**
-- Real provider consent end-to-end for **Google Drive/OneDrive/Dropbox** from the dashboard with a real cloud account: callback replay verified with invalid code and GDRIVE GAANG was reconnected earlier, but the final auto-poll success path for callback-paste is not covered by an automated live test; Dropbox full completion with a real code not tested; OneDrive creation with real code not tested.
-- `scripts/e2e.sh` (database e2e) has **not been rerun** since migrations 0009–0013 and new commands.
-- Systemd unit, Ansible playbook, SQLite read-only fallback and Windows runtime were not re-verified on real hosts this round; Backuply 1.3.8 behavior should be re-checked after upgrades.
-- Panel bridge depends on undocumented Backuply admin endpoints and `s2.softaculous.com` broker; fragile across Backuply versions.
-- OAuth consent links embed a one-time WHM `cpsess` session inside the provider `state`; dialog warns, sessions expire, and output is admin-only, but the browser briefly touches the WHM host (`:2087`).
-- `restore` handles local compressed backups only; remote/incremental fail closed. `restic check` limited to 2 min; `RESTIC_PASSWORD` inherited by child processes.
-- Agent token never expires; agent certs 2 years with no rotation; no SSO/OIDC.
-- `GBACKUP_HUB_URL` is baked into web build; dashboard requires hub CA via `NODE_EXTRA_CA_CERTS`.
+**Verification gaps:**
+- `scripts/e2e.sh` has **not been rerun** since migrations 0009–0013 and the new commands.
+- Real provider consent end-to-end for Google Drive/OneDrive/Dropbox from the dashboard; Dropbox completion with a real code; OneDrive creation with a real code.
+- Systemd unit, Ansible playbook, SQLite fallback and Windows runtime not re-verified (Windows/SQLite should be marked experimental or removed).
+- Monitoring accuracy vs `iostat`/`top`/`free`/`df`; agent CPU/RAM over 24 h; 90d rollup range.
+- Second test server (cross-server isolation and notifications untested across hosts).
 
 ---
 
-## 9. Earlier hardening (still in place, summarised)
+## 9. Merged external review — best of both reviews (2026-12-18)
+
+Two external reviews were merged; duplicates dropped and code facts checked. Each item is tagged **[done]** (verified in code/live), **[partly]** or **[open]**.
+
+### P0 — Fix now
+
+| Item | Status / action |
+|---|---|
+| Test server baseline broken (`Job 2 test` → deleted id `1`, temp FTP leftover) | **[open]** reconnect GDRIVE GAANG, kill/remove FTP probe, re-check jobs |
+| `scripts/e2e.sh` not run after migrations 0009–0013 + new commands | **[open]** run against local PostgreSQL |
+| Public ops details in `REVIEW.md` (IPs, hostnames, account, local Windows path) | **[done]** this file sanitised to placeholders; keep deployment specifics private |
+| Download spool abuse (8 GiB per file, 2 h TTL) | **[partly]** agent/server binding is enforced (`hub/downloads.go` checks `id AND server_id` from mTLS agent); **[open]** global spool quota + free-space preflight, 0600 cleanup on crash/SIGTERM, isolate spool from DB disk, audit `GET /api/v1/downloads/{id}` |
+| `RESTIC_PASSWORD` inherited by child processes | **[open]** scrub from command env; pass only to restic |
+| Next.js patch level & CSP nonce | **[done/check]** pinned `next@16.5.2`; proxy overwrites inbound `x-nonce`/CSP via `set`; re-check on next security release |
+| `sol_email` / `backup_data_path` / destination changes are non-destructive | **[open]** restrict `backup_data_path` to safe absolute paths (no symlinks/`..`); consider confirm for notification-email/destination endpoint changes |
+
+### P1 — Security hardening
+
+- **OAuth / WHM bridge**
+  - **[done]** auth code stripped from `commands.args` on terminal result (success **and** error); output/args masked for non-admin; consent URL host allowlisted.
+  - **[open]** clear `auth_code` also on admin **cancel**; on hub startup recovery; validate pasted callback URL path/query strictly before replay; confirm `hideOAuthOutputs` on every surface (audit/search/errors).
+  - **[partly]** fresh WHM session per bridge call, TLS verified, admin-only, warning in UI. **[open]** explicitly terminate/logout the WHM session in `defer`; use `/usr/local/cpanel/bin/whmapi1` fallback; Backuply version guard + per-bridge-call tests; consider Backuply Admin API token where supported.
+  - **[open]** keep OAuth carrier session lifetime minimal and restrict what it can reach if Backuply allows.
+- **Auth**
+  - **[done]** sessions: HttpOnly, Secure, `__Host-` prefix, `SameSite=Strict`, no Domain, argon2id, role checks, rate limiting.
+  - **[open]** TOTP 2FA / SSO for admin (one password currently gates root-equivalent control of every server); verify session ID regeneration on login and fail-closed when both Origin and Referer are absent; trust `X-Forwarded-For` only from Caddy/loopback; optional group-scoped permissions.
+- **Commands & agent identity**
+  - **[open]** shorten destructive command validity after confirmation (currently up to 24 h) and persist seen command IDs/nonces on the agent (reject duplicates across restarts in the skew window); verify `server_id` is inside the signed payload; document rotation/revocation for signing key, `GBACKUP_KEK`, agent certs.
+  - **[open]** agent tokens never expire; agent certs 2 years with no rotation → add expiry/rotation.
+- **Offline probe**
+  - **[open]** hub TCP reachability check hardcodes port 22 → make port configurable per server or disable; document hub-IP allowlist for CSF/LFD/fail2ban.
+- **Installer**
+  - **[done]** served binary has SHA-256 (`/install/agent.sha256`) and install token is one-time/expiring.
+  - **[open]** current one-liner passes `--token=<token>` on argv (visible in `/proc/*/cmdline`/history) → pass via env/stdin; consider detached signature; verify installer checks checksum before exec.
+- **Concurrency**
+  - **[open]** prevent overlapping `backup_now`/`run_job`/`restore` on the same server/account in the agent.
+
+### P2 — Missing features / high-value additions
+
+- **Monitoring & alerts**
+  - **[open]** notification channels: Telegram + email (webhook only exists, delivery unproven); HMAC-sign outbound webhooks, retries/backoff, last-delivery status, "Send test alert" button; repeat critical every 30 min until ack; global threshold editor.
+  - **[open]** backup freshness ("dead-man's switch"): alert when a job/account has no verified restore point in N hours; scheduled `restore_check`.
+  - **[open]** automate PostgreSQL partition pre-creation and `DROP TABLE` retention for `metric_samples`/`metric_rollups`; alert on partition-creation failure.
+  - **[done]** stuck-task uses `last_change_at` progress change time, not task age (`hub/incidents.go`, `0013`); false-positive risk for long flat-progress tasks remains configurable (`GBACKUP_STUCK_TASK_AFTER`).
+- **Dashboard/client**
+  - **[partly]** detail poll 3 s; **[open]** pause/slow when `document.visibilityState === "hidden"`, error backoff, consider SSE/WebSocket for multi-tab use; Login's token/queue.
+  - **[open]** clear `DownloadWatcher` localStorage queue on logout/user switch; add `GET /api/v1/downloads` for pending/completed downloads with TTL.
+  - **[done]** tab persistence `?tab=`, `no-store` cache, build stamp, protocol guides, background download notifications.
+- **Operations**
+  - **[open]** hub health URL for external uptime checker; separate tested PostgreSQL + `GBACKUP_KEK` backups (losing KEK loses all sealed keys); compose resource limits/read-only rootfs; tested rollback path for agent self-update.
+  - **[open]** second test server; measure agent CPU/RAM over 24 h and compare metrics with `top`/`free`/`df`/`iostat`.
+- **Documentation**
+  - **[done]** status labels corrected here (Goal 1 partial; Goals 2–3 core complete / partially verified).
+  - **[open]** add `docs/ROADMAP.md` and keep `REVIEW.md` as status report; mark Windows runtime and SQLite fallback experimental or remove; confirm `docs/SECURITY.md` says argon2id (bcrypt typo fixed).
+
+### Explicitly verified in this codebase (not re-opened)
+
+- Download upload binds to the authenticated agent's `server_id` (`hub/downloads.go` SQL `WHERE id=$1 AND server_id=$2`) — cross-server overwrite is not possible.
+- Session cookies are `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` prefixed; CSP nonce is generated per request and inbound `x-nonce`/`Content-Security-Policy` are overwritten (`web/src/proxy.ts`).
+- `delete_destination` re-reads the destination list and reports failure if the id is still present; panel `[]` empty-list is parsed.
+- Stuck task detection keys on progress change, not elapsed task age.
+- OAuth `auth_code` is removed from `commands.args` for all terminal results (`hub/agentapi.go`).
+
+---
+
+## 10. Earlier hardening (still in place, summarised)
 
 - Dashboard auth/sessions/roles; CSRF/origin checks; security headers/CSP.
 - Two-step confirm always enforced; `issued_at` at dispatch; commands expire after 24h.
@@ -222,7 +276,7 @@ Screenshots: `C:/Users/dikky/AppData/Local/hermes/cache/scratch/gbackup-onboard-
 
 ---
 
-## 10. How to verify / run
+## 11. How to verify / run
 
 ```bash
 # Local checks
@@ -232,15 +286,15 @@ cd web && pnpm typecheck && pnpm lint && pnpm test
 # Build
 make build
 
-# Deploy (VPS)
-ssh root@172.104.173.44 'cd /opt/gbackup && git pull -q && GBUILD_SHA=$(git rev-parse --short HEAD) docker compose up -d --build hub web'
+# Deploy (VPS — see private deployment notes for host)
+ssh root@<DEPLOY_HOST> 'cd <deploy-dir> && git pull -q && GBUILD_SHA=$(git rev-parse --short HEAD) docker compose up -d --build hub web'
 
 # Update agent on test host
-ssh root@172.237.86.234 'curl -fsS -o /tmp/a https://dashboard.gdev.site/install/agent && install -m 0755 /tmp/a /usr/local/bin/gbackup-agent && systemctl restart gbackup-agent'
+ssh root@<BACKUPLY_TEST_HOST> 'curl -fsS -o /tmp/a https://<dashboard-host>/install/agent && install -m 0755 /tmp/a /usr/local/bin/gbackup-agent && systemctl restart gbackup-agent'
 
 # e2e (needs local PostgreSQL; not rerun since migrations 0013)
 DATABASE_URL='postgres://postgres:postgres@127.0.0.1:55432/gbackup_e2e?sslmode=disable' scripts/e2e.sh bin/gbackup-hub bin/gbackup-agent
 ```
 
-Dashboard: `https://dashboard.gdev.site` · Hub for agents: `https://dashboard.gdev.site:8443` · Install: `https://dashboard.gdev.site/install.sh`
-Secrets live only in `/opt/gbackup/.env` on the VPS — never copy them into the repo or docs.
+Dashboard: `https://<dashboard-host>` · Hub for agents: `https://<dashboard-host>:8443` · Install: `https://<dashboard-host>/install.sh`
+Secrets live only in the private deployment `.env` — never copy them into the repo or docs.
