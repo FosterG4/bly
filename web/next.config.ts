@@ -13,14 +13,23 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
+    const security = [
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'Referrer-Policy', value: 'same-origin' },
+    ];
     return [
       {
-        source: '/:path*',
-        headers: [
-          { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'Referrer-Policy', value: 'same-origin' },
-        ],
+        // Immutable hashed assets keep long-lived caching.
+        source: '/_next/static/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
+      {
+        // Everything else (pages, RSC payloads, API responses) must never be
+        // served from a stale browser cache: after a deploy the dashboard must
+        // show the new build immediately.
+        source: '/((?!_next/static/|_next/image).*)',
+        headers: [...security, { key: 'Cache-Control', value: 'no-store, must-revalidate' }],
       },
     ];
   },

@@ -9,6 +9,9 @@ RUN pnpm install --frozen-lockfile
 COPY web/ ./
 ARG GBACKUP_HUB_URL=https://hub:8443
 ENV GBACKUP_HUB_URL=${GBACKUP_HUB_URL}
+# Build stamp shown in the dashboard footer so stale browsers are obvious.
+ARG GBUILD_SHA=dev
+ENV NEXT_PUBLIC_BUILD_SHA=${GBUILD_SHA}
 RUN pnpm build
 
 FROM node:24-alpine

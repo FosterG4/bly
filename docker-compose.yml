@@ -73,6 +73,7 @@ services:
       dockerfile: docker/web.Dockerfile
       args:
         GBACKUP_HUB_URL: https://hub:8443
+        GBUILD_SHA: ${GBUILD_SHA:-dev}
     environment:
       GBACKUP_HUB_URL: https://hub:8443
       NODE_EXTRA_CA_CERTS: /certs/hub-ca.crt

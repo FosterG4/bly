@@ -384,6 +384,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
       <DownloadWatcher />
+      <div className="pointer-events-none fixed bottom-1 right-2 z-40 select-none text-[10px] text-muted-foreground/60">
+        build {process.env.NEXT_PUBLIC_BUILD_SHA ?? 'dev'}
+      </div>
     </div>
   );
 }
